@@ -1,10 +1,11 @@
 {
   "enabled": true,
   "debug": false,
-  "displayDurationMs": 6000,
+  "displayDurationMs": 7000,
   "animation": "slide",
   "template": "classic",
-  "position": "bottom-center",
+  "position": "center",
+  "scale": 1.4,
   "accent": "#4cc38a",
   "title": "New support",
   "showAmount": true,
@@ -15,5 +16,12 @@
     "enabled": false,
     "file": "",
     "volume": 0.8
+  },
+  "tts": {
+    "enabled": false,
+    "lang": "th",
+    "slow": false,
+    "template": "\u0E02\u0E2D\u0E1A\u0E04\u0E38\u0E13 {donatorName} \u0E17\u0E35\u0E48\u0E2A\u0E19\u0E31\u0E1A\u0E2A\u0E19\u0E38\u0E19 {amount} \u0E1A\u0E32\u0E17",
+    "volume": 1
   }
 }

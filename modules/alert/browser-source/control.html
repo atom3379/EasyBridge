@@ -1,0 +1,727 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EasyBridge Alert - Control</title>
+    <!-- Layout and spacing follow the "unslop" principles by Damir Sokolovsky (CC BY 4.0). -->
+    <style>
+      :root {
+        --bg: #0f0f10;
+        --panel: #141415;
+        --row: #19191b;
+        --line: #232325;
+        --text: #ededed;
+        --muted: #a1a1a6;
+        --faint: #85858b;
+        --accent: #4cc38a;
+        --danger: #e5484d;
+        --radius-row: 10px;
+        --radius-card: 16px;
+        --radius-panel: 18px;
+        --radius-tag: 6px;
+        --ease: cubic-bezier(0.22, 1, 0.36, 1);
+        --font: "Inter", "DM Sans", "Instrument Sans", system-ui, -apple-system, "Segoe UI", Roboto,
+          sans-serif;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+      }
+
+      body {
+        min-height: 100vh;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font);
+        font-size: 14px;
+        line-height: 20px;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 16px 24px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+      }
+
+      .brand h1 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        white-space: nowrap;
+      }
+
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: var(--faint);
+        flex: none;
+        transition: background 240ms var(--ease);
+      }
+
+      .dot[data-state="online"] {
+        background: var(--accent);
+      }
+
+      .topbar-actions {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-left: auto;
+      }
+
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        height: 22px;
+        padding: 0 8px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-tag);
+        color: var(--faint);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+
+      .tag[data-tone="ok"] {
+        color: var(--accent);
+        border-color: rgba(76, 195, 138, 0.35);
+      }
+
+      .tag[data-tone="warn"] {
+        color: #e0b341;
+        border-color: rgba(224, 179, 65, 0.35);
+      }
+
+      .tag[data-tone="bad"] {
+        color: var(--danger);
+        border-color: rgba(229, 72, 77, 0.35);
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 32px;
+        padding: 0 14px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-row);
+        background: var(--row);
+        color: var(--text);
+        font: inherit;
+        font-weight: 500;
+        cursor: pointer;
+        transition: opacity 200ms var(--ease), background 200ms var(--ease);
+      }
+
+      .btn:hover {
+        opacity: 0.9;
+      }
+
+      .btn:active {
+        transform: translateY(1px);
+      }
+
+      .btn[disabled] {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .btn.primary {
+        background: var(--accent);
+        border-color: transparent;
+        color: #06210f;
+      }
+
+      .btn.ghost {
+        background: transparent;
+      }
+
+      main {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 24px;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 16px;
+        align-items: start;
+      }
+
+      .col {
+        display: grid;
+        gap: 16px;
+        min-width: 0;
+      }
+
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-panel);
+        padding: 16px;
+      }
+
+      .panel > h2 {
+        margin: 0 0 12px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--faint);
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+
+      .kv {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 6px 16px;
+      }
+
+      .kv dt {
+        color: var(--faint);
+      }
+
+      .kv dd {
+        margin: 0;
+        color: var(--text);
+        overflow-wrap: anywhere;
+      }
+
+      .kv dd.mono,
+      .mono {
+        font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+        font-size: 12.5px;
+      }
+
+      form {
+        display: grid;
+        gap: 12px;
+      }
+
+      .field {
+        display: grid;
+        gap: 6px;
+      }
+
+      .field label {
+        color: var(--faint);
+        font-size: 12px;
+      }
+
+      .row-2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+
+      input,
+      textarea {
+        width: 100%;
+        padding: 9px 11px;
+        background: var(--row);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-row);
+        color: var(--text);
+        font: inherit;
+        transition: border-color 200ms var(--ease);
+      }
+
+      input:focus,
+      textarea:focus {
+        outline: none;
+        border-color: var(--accent);
+      }
+
+      textarea {
+        resize: vertical;
+        min-height: 60px;
+      }
+
+      .actions {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .actions .hint {
+        color: var(--faint);
+        font-size: 12px;
+      }
+
+      .log {
+        display: grid;
+        gap: 8px;
+        max-height: 60vh;
+        overflow-y: auto;
+      }
+
+      .event {
+        background: var(--row);
+        border: 1px solid var(--line);
+        border-left: 3px solid var(--accent);
+        border-radius: var(--radius-card);
+        padding: 12px 14px;
+        display: grid;
+        gap: 4px;
+        animation: event-in 320ms var(--ease);
+      }
+
+      @keyframes event-in {
+        from {
+          opacity: 0;
+          transform: translateY(6px);
+        }
+        to {
+          opacity: 1;
+          transform: none;
+        }
+      }
+
+      .event__top {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+      }
+
+      .event__name {
+        font-weight: 600;
+      }
+
+      .event__amount {
+        margin-left: auto;
+        color: var(--accent);
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+      }
+
+      .event__msg {
+        color: var(--muted);
+        overflow-wrap: anywhere;
+      }
+
+      .event__meta {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--faint);
+        font-size: 12px;
+      }
+
+      .event__meta .bind {
+        cursor: pointer;
+        background: none;
+        border: none;
+        padding: 0;
+        color: var(--accent);
+        font: inherit;
+      }
+
+      .empty {
+        color: var(--faint);
+        padding: 8px 2px;
+      }
+
+      .debug {
+        display: none;
+      }
+
+      .debug[data-open="true"] {
+        display: block;
+      }
+
+      pre {
+        margin: 0;
+        padding: 12px;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-row);
+        color: var(--muted);
+        font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+        font-size: 12px;
+        line-height: 17px;
+        overflow-x: auto;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+
+      @media (max-width: 900px) {
+        main {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot" id="dot" data-state="offline" aria-hidden="true"></span>
+        <h1>EasyBridge Alert</h1>
+        <span class="tag" id="conn">connecting</span>
+      </div>
+      <div class="topbar-actions">
+        <span class="tag" id="subs">0 listeners</span>
+        <a class="btn" id="widgetLink" href="/alert/widget" target="_blank" rel="noopener"
+          >Open widget</a
+        >
+        <button class="btn ghost" id="debugToggle" type="button">Debug</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="col">
+        <div class="panel">
+          <h2>Status</h2>
+          <dl class="kv">
+            <dt>Config</dt>
+            <dd id="cfgState">-</dd>
+            <dt>File</dt>
+            <dd class="mono" id="cfgPath">-</dd>
+            <dt>TTS</dt>
+            <dd id="cfgTts">-</dd>
+            <dt>Position</dt>
+            <dd id="cfgPosition">-</dd>
+            <dt>Scale</dt>
+            <dd id="cfgScale">-</dd>
+            <dt>Template</dt>
+            <dd id="cfgTemplate">-</dd>
+          </dl>
+        </div>
+
+        <div class="panel">
+          <h2>Send test alert</h2>
+          <form id="testForm">
+            <div class="row-2">
+              <div class="field">
+                <label for="tName">Donator name</label>
+                <input id="tName" value="Test Donator" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="tAmount">Amount (THB)</label>
+                <input id="tAmount" type="number" min="0" step="1" value="100" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="tMsg">Message</label>
+              <textarea id="tMsg">This is a test alert from the control panel.</textarea>
+            </div>
+            <div class="field">
+              <label for="tChannel">Channel</label>
+              <input id="tChannel" value="TRUEWALLET_ANGPAO" autocomplete="off" />
+            </div>
+            <div class="actions">
+              <button class="btn primary" type="submit">Send test alert</button>
+              <span class="hint" id="testResult"></span>
+            </div>
+          </form>
+        </div>
+
+        <div class="panel">
+          <h2>TTS preview</h2>
+          <form id="ttsForm">
+            <div class="field">
+              <label for="ttsText">Text spoken by gTTS</label>
+              <textarea id="ttsText" lang="th">ขอขอบคุณคุณผู้มีใจใสที่สนับสนุน 100 บาท</textarea>
+            </div>
+            <div class="actions">
+              <button class="btn" type="submit" id="ttsBtn">Synthesize &amp; play</button>
+              <span class="hint" id="ttsResult"></span>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section class="col">
+        <div class="panel">
+          <h2>Live events</h2>
+          <div class="log" id="log">
+            <p class="empty" id="logEmpty">Waiting for donations…</p>
+          </div>
+        </div>
+
+        <div class="panel debug" id="debugPanel" data-open="false">
+          <h2>Debug</h2>
+          <dl class="kv" style="margin-bottom: 12px">
+            <dt>Debug</dt>
+            <dd id="dbgFlag">-</dd>
+            <dt>Override</dt>
+            <dd id="dbgOverride">-</dd>
+            <dt>Loaded</dt>
+            <dd id="dbgLoaded">-</dd>
+            <dt>Error</dt>
+            <dd id="dbgError">-</dd>
+          </dl>
+          <h2>Raw config</h2>
+          <pre id="dbgConfig">{}</pre>
+          <h2 style="margin-top: 12px">Last event</h2>
+          <pre id="dbgEvent">none</pre>
+        </div>
+      </section>
+    </main>
+
+    <audio id="player" preload="auto"></audio>
+
+    <script>
+      (function () {
+        "use strict";
+
+        var params = new URLSearchParams(window.location.search);
+        var forcedDebug = params.get("debug") === "1";
+        var player = document.getElementById("player");
+        var log = document.getElementById("log");
+        var logEmpty = document.getElementById("logEmpty");
+        var seen = Object.create(null);
+        var lastPayload = null;
+
+        function $(id) {
+          return document.getElementById(id);
+        }
+
+        function setConn(online) {
+          $("dot").setAttribute("data-state", online ? "online" : "offline");
+          $("conn").textContent = online ? "live" : "offline";
+          $("conn").setAttribute("data-tone", online ? "ok" : "bad");
+        }
+
+        function play(url, volume) {
+          if (!url) return;
+          player.src = url;
+          player.volume = typeof volume === "number" ? volume : 1;
+          try {
+            var p = player.play();
+            if (p && p.catch) p.catch(function () {});
+          } catch (error) {
+            /* Autoplay can be blocked before any user gesture. */
+          }
+        }
+
+        function addEvent(event) {
+          if (!event || !event.id || seen[event.id]) return;
+          seen[event.id] = true;
+          if (logEmpty && logEmpty.parentNode) logEmpty.parentNode.removeChild(logEmpty);
+
+          var card = document.createElement("article");
+          card.className = "event";
+
+          var top = document.createElement("div");
+          top.className = "event__top";
+          var name = document.createElement("span");
+          name.className = "event__name";
+          name.textContent = event.donatorName || "(unknown)";
+          top.appendChild(name);
+          if (event.amountText) {
+            var amount = document.createElement("span");
+            amount.className = "event__amount";
+            amount.textContent = event.amountText;
+            top.appendChild(amount);
+          }
+          card.appendChild(top);
+
+          if (event.message) {
+            var msg = document.createElement("p");
+            msg.className = "event__msg";
+            msg.textContent = event.message;
+            card.appendChild(msg);
+          }
+
+          var meta = document.createElement("div");
+          meta.className = "event__meta";
+          var tag = document.createElement("span");
+          tag.textContent = event.type || "event";
+          meta.appendChild(tag);
+          if (event.channel) {
+            var ch = document.createElement("span");
+            ch.textContent = event.channel;
+            meta.appendChild(ch);
+          }
+          var time = document.createElement("span");
+          time.textContent = new Date(event.receivedAt || Date.now()).toLocaleTimeString();
+          meta.appendChild(time);
+          if (event.ttsUrl) {
+            var bind = document.createElement("button");
+            bind.type = "button";
+            bind.className = "bind";
+            bind.textContent = "play TTS";
+            bind.addEventListener("click", function () {
+              var vol = lastPayload && lastPayload.config && lastPayload.config.tts
+                ? lastPayload.config.tts.volume
+                : 1;
+              play(event.ttsUrl, vol);
+            });
+            meta.appendChild(bind);
+          }
+          card.appendChild(meta);
+
+          log.insertBefore(card, log.firstChild);
+          if ($("dbgEvent")) $("dbgEvent").textContent = JSON.stringify(event, null, 2);
+        }
+
+        function renderConfig(payload) {
+          lastPayload = payload;
+          var config = payload.config || payload;
+          $("cfgState").textContent = payload.loaded
+            ? "loaded"
+            : "defaults (" + (payload.error || "not loaded") + ")";
+          $("cfgState").setAttribute("data-tone", payload.loaded ? "ok" : "warn");
+          $("cfgPath").textContent = payload.configPath || "-";
+          if (payload.ttsAvailable) {
+            $("cfgTts").textContent = "ready (" + config.tts.lang + ")";
+            $("cfgTts").setAttribute("data-tone", "ok");
+            $("ttsBtn").disabled = false;
+          } else {
+            $("cfgTts").textContent = config.tts.enabled
+              ? "unavailable" + (payload.ttsReason ? " - " + payload.ttsReason : "")
+              : "disabled";
+            $("cfgTts").setAttribute("data-tone", config.tts.enabled ? "bad" : "warn");
+            $("ttsBtn").disabled = true;
+            $("ttsResult").textContent = config.tts.enabled
+              ? "enable gTTS: pip install gTTS"
+              : "set tts.enabled = true in the config";
+          }
+          $("cfgPosition").textContent = config.position;
+          $("cfgScale").textContent = String(config.scale);
+          $("cfgTemplate").textContent = config.template;
+          $("subs").textContent = (payload.subscribers || 0) + " listeners";
+          $("dbgConfig").textContent = JSON.stringify(config, null, 2);
+
+          if (config.debug || forcedDebug) setDebug(true);
+        }
+
+        function setDebug(open) {
+          $("debugPanel").setAttribute("data-open", open ? "true" : "false");
+          $("dbgFlag").textContent = open ? "on" : "off";
+        }
+
+        $("debugToggle").addEventListener("click", function () {
+          var open = $("debugPanel").getAttribute("data-open") !== "true";
+          setDebug(open);
+        });
+
+        $("testForm").addEventListener("submit", function (e) {
+          e.preventDefault();
+          var body = {
+            donatorName: $("tName").value.trim() || "Test Donator",
+            message: $("tMsg").value,
+            channel: $("tChannel").value.trim(),
+          };
+          var amount = parseFloat($("tAmount").value);
+          if (!isNaN(amount)) body.amount = amount;
+          $("testResult").textContent = "sending…";
+          fetch("/alert/test", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          })
+            .then(function (res) {
+              return res.json().then(function (json) {
+                return { ok: res.ok, json: json, status: res.status };
+              });
+            })
+            .then(function (r) {
+              $("testResult").textContent = r.ok
+                ? "sent - " + r.json.subscribers + " listener(s)"
+                : "error: " + (r.json.error || r.status);
+            })
+            .catch(function (error) {
+              $("testResult").textContent = "error: " + error.message;
+            });
+        });
+
+        $("ttsForm").addEventListener("submit", function (e) {
+          e.preventDefault();
+          var text = $("ttsText").value.trim();
+          if (!text) return;
+          $("ttsResult").textContent = "synthesizing…";
+          fetch("/alert/tts/preview", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ text: text }),
+          })
+            .then(function (res) {
+              if (!res.ok) {
+                return res.json().then(function (json) {
+                  throw new Error(json.error || String(res.status));
+                });
+              }
+              return res.blob();
+            })
+            .then(function (blob) {
+              var url = URL.createObjectURL(blob);
+              play(url);
+              setTimeout(function () {
+                URL.revokeObjectURL(url);
+              }, 30000);
+              $("ttsResult").textContent = "playing";
+            })
+            .catch(function (error) {
+              $("ttsResult").textContent = "error: " + error.message;
+            });
+        });
+
+        function boot() {
+          fetch("/alert/config", { cache: "no-store" })
+            .then(function (res) {
+              return res.json();
+            })
+            .then(renderConfig)
+            .catch(function () {});
+
+          fetch("/alert/history", { cache: "no-store" })
+            .then(function (res) {
+              return res.json();
+            })
+            .then(function (json) {
+              (json.events || []).forEach(addEvent);
+            })
+            .catch(function () {});
+
+          var source = new EventSource("/alert/events");
+          source.onopen = function () {
+            setConn(true);
+          };
+          source.onerror = function () {
+            setConn(false);
+          };
+          source.onmessage = function (message) {
+            var event;
+            try {
+              event = JSON.parse(message.data);
+            } catch (error) {
+              return;
+            }
+            if (event && event.type) {
+              addEvent(event);
+              setConn(true);
+            }
+          };
+        }
+
+        boot();
+      })();
+    </script>
+  </body>
+</html>

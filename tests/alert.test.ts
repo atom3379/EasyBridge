@@ -74,23 +74,30 @@ test("alert config applies overrides and clamps invalid values", () => {
       displayDurationMs: 5,
       animation: "wobble",
       position: "middle",
+      scale: 99,
       accent: "not-a-color",
       template: "banner",
       showChannel: true,
       sound: { enabled: true, file: "ping.mp3", volume: 9 },
+      tts: { enabled: true, lang: "en", slow: true, volume: 5 },
     }),
   );
   const result = loadAlertConfig(path);
   assert.equal(result.loaded, true);
   assert.equal(result.config.displayDurationMs, 1000); // clamped to minimum
   assert.equal(result.config.animation, "slide"); // invalid enum -> default
-  assert.equal(result.config.position, "bottom-center"); // invalid enum -> default
+  assert.equal(result.config.position, "center"); // invalid enum -> default
+  assert.equal(result.config.scale, 3); // clamped to maximum
   assert.equal(result.config.accent, DEFAULT_ALERT_CONFIG.accent); // invalid hex -> default
   assert.equal(result.config.template, "banner"); // free-form string kept
   assert.equal(result.config.showChannel, true);
   assert.equal(result.config.sound.enabled, true);
   assert.equal(result.config.sound.file, "ping.mp3");
   assert.equal(result.config.sound.volume, 1); // clamped to maximum
+  assert.equal(result.config.tts.enabled, true);
+  assert.equal(result.config.tts.lang, "en");
+  assert.equal(result.config.tts.slow, true);
+  assert.equal(result.config.tts.volume, 1); // clamped to maximum
 });
 
 test("alert config debug flag forces debug on", () => {
@@ -207,12 +214,25 @@ test("alert module serves the overlay, config, test and sound routes", async () 
   assert.equal(page.statusCode, 200);
   assert.match(page.headers["content-type"] as string, /text\/html/);
   assert.match(page.body, /EasyBridge Alert/);
+  assert.match(page.body, /Send test alert/); // /alert/ serves the control panel
+
+  const control = await app.inject({ method: "GET", url: "/alert/control" });
+  assert.equal(control.statusCode, 200);
+  assert.match(control.body, /Send test alert/);
+
+  const widget = await app.inject({ method: "GET", url: "/alert/widget" });
+  assert.equal(widget.statusCode, 200);
+  assert.match(widget.headers["content-type"] as string, /text\/html/);
+  assert.match(widget.body, /alert-wrap/); // the widget overlay, not the control panel
+  assert.doesNotMatch(widget.body, /Send test alert/);
 
   const effective = await app.inject({ method: "GET", url: "/alert/config" });
   assert.equal(effective.statusCode, 200);
   assert.equal(effective.json().loaded, true);
   assert.equal(effective.json().config.title, "New support");
   assert.equal(effective.json().config.currencySymbol, "\u0E3F");
+  assert.equal(effective.json().config.position, "center");
+  assert.equal(effective.json().config.scale, 1.4);
 
   const injected = await app.inject({
     method: "POST",
@@ -234,6 +254,90 @@ test("alert module serves the overlay, config, test and sound routes", async () 
 
   const traversal = await app.inject({ method: "GET", url: "/alert/sounds/..%2F..%2Fpackage.json" });
   assert.equal(traversal.statusCode, 404);
+
+  alert.close();
+  await app.close();
+});
+
+test("alert module synthesizes and serves TTS audio when enabled", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "easybridge-tts-"));
+  const audio = join(dir, "clip.mp3");
+  writeFileSync(audio, Buffer.from([0xff, 0xfb, 0x90, 0x00, 0x00]));
+  const spoken: string[] = [];
+  const fakeTts = {
+    available: true,
+    reason: null,
+    lang: "th",
+    synthesize: async (text: string): Promise<string> => {
+      spoken.push(text);
+      return audio;
+    },
+  };
+
+  const config = loadConfig({});
+  const db = openDatabase(":memory:");
+  const repository = createEventRepository(db);
+  const logger = createLogger({ level: "error" });
+  const alert = createAlertModule({
+    logger,
+    configPath: COMMITTED_CONFIG,
+    now: NOW,
+    tts: fakeTts,
+  });
+  const app = buildApp({ config, repository, logger, alert, now: NOW });
+  alert.register(app);
+
+  const injected = await app.inject({
+    method: "POST",
+    url: "/alert/test",
+    payload: { donatorName: "TTS Fan", amount: 25, currency: "THB" },
+  });
+  assert.equal(injected.statusCode, 202);
+  const event = injected.json().event;
+  assert.equal(typeof event.ttsText, "string");
+  assert.match(event.ttsText, /TTS Fan/);
+  assert.equal(event.ttsUrl, "/alert/tts/" + event.id);
+  assert.equal(spoken.length, 1);
+
+  const audioResponse = await app.inject({ method: "GET", url: event.ttsUrl as string });
+  assert.equal(audioResponse.statusCode, 200);
+  assert.match(audioResponse.headers["content-type"] as string, /audio\/mpeg/);
+
+  const badId = await app.inject({ method: "GET", url: "/alert/tts/nope" });
+  assert.equal(badId.statusCode, 400);
+
+  const preview = await app.inject({
+    method: "POST",
+    url: "/alert/tts/preview",
+    payload: { text: "hello" },
+  });
+  assert.equal(preview.statusCode, 200);
+  assert.equal(spoken.length, 2);
+
+  alert.close();
+  await app.close();
+});
+
+test("alert module disables TTS when the engine is unavailable", async () => {
+  const config = loadConfig({});
+  const db = openDatabase(":memory:");
+  const repository = createEventRepository(db);
+  const logger = createLogger({ level: "error" });
+  const alert = createAlertModule({ logger, configPath: COMMITTED_CONFIG, now: NOW, tts: null });
+  const app = buildApp({ config, repository, logger, alert, now: NOW });
+  alert.register(app);
+
+  const injected = await app.inject({
+    method: "POST",
+    url: "/alert/test",
+    payload: { donatorName: "Silent", amount: 10, currency: "THB" },
+  });
+  const event = injected.json().event;
+  assert.equal(event.ttsUrl, undefined);
+  assert.equal(event.ttsText, undefined);
+
+  const tts = await app.inject({ method: "GET", url: "/alert/tts/" + event.id });
+  assert.equal(tts.statusCode, 503);
 
   alert.close();
   await app.close();

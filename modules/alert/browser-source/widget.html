@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EasyBridge Alert</title>
+    <style>
+      :root {
+        --accent: #4cc38a;
+        --card: #232325;
+        --card-line: rgba(255, 255, 255, 0.07);
+        --text: #ededed;
+        --muted: #a1a1a6;
+        --faint: #85858b;
+        --scale: 1.4;
+        --radius-card: 16px;
+        --ease: cubic-bezier(0.22, 1, 0.36, 1);
+        --font: "Inter", "DM Sans", "Instrument Sans", system-ui, -apple-system, "Segoe UI", Roboto,
+          sans-serif;
+        --shadow: 0 22px 50px rgba(0, 0, 0, 0.5);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+
+      body {
+        font-family: var(--font);
+        color: var(--text);
+        background: transparent;
+        overflow: hidden;
+      }
+
+      #stage {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        padding: 64px;
+        pointer-events: none;
+      }
+
+      #stage[data-position="center"] {
+        align-items: center;
+        justify-content: center;
+      }
+
+      #stage[data-position="bottom-center"] {
+        align-items: flex-end;
+        justify-content: center;
+      }
+
+      #stage[data-position="bottom-left"] {
+        align-items: flex-end;
+        justify-content: flex-start;
+      }
+
+      #stage[data-position="bottom-right"] {
+        align-items: flex-end;
+        justify-content: flex-end;
+      }
+
+      #stage[data-position="top-center"] {
+        align-items: flex-start;
+        justify-content: center;
+      }
+
+      #stage[data-position="top-left"] {
+        align-items: flex-start;
+        justify-content: flex-start;
+      }
+
+      #stage[data-position="top-right"] {
+        align-items: flex-start;
+        justify-content: flex-end;
+      }
+
+      .alert-wrap {
+        transform: scale(var(--scale));
+        transform-origin: center;
+        will-change: transform;
+      }
+
+      .alert {
+        width: min(520px, calc(100vw - 128px));
+        display: grid;
+        grid-template-columns: 1fr auto;
+        grid-template-areas: "head head" "body amount";
+        gap: 4px 24px;
+        padding: 22px 26px 22px 24px;
+        background: var(--card);
+        border: 1px solid var(--card-line);
+        border-left: 4px solid var(--accent);
+        border-radius: var(--radius-card);
+        box-shadow: var(--shadow);
+        opacity: 0;
+        transform: translateY(12px);
+        transition: opacity 380ms var(--ease), transform 380ms var(--ease);
+        will-change: opacity, transform;
+      }
+
+      .alert[data-anim="fade"] {
+        transform: none;
+      }
+
+      .alert[data-anim="pop"] {
+        transform: scale(0.97);
+      }
+
+      .alert.is-in {
+        opacity: 1;
+        transform: none;
+      }
+
+      .alert.is-out {
+        opacity: 0;
+      }
+
+      .alert[data-anim="slide"].is-out {
+        transform: translateY(10px);
+      }
+
+      .alert[data-anim="pop"].is-out {
+        transform: scale(0.98);
+      }
+
+      .alert[data-template="banner"] {
+        width: min(720px, calc(100vw - 128px));
+        border-left: 1px solid var(--card-line);
+        border-top: 4px solid var(--accent);
+        border-radius: 14px;
+      }
+
+      .alert__head {
+        grid-area: head;
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+      }
+
+      .alert__title {
+        font-size: 14px;
+        line-height: 18px;
+        font-weight: 500;
+        color: var(--faint);
+        letter-spacing: 0.01em;
+      }
+
+      .alert__channel {
+        margin-left: auto;
+        font-size: 13px;
+        line-height: 18px;
+        color: var(--faint);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .alert__body {
+        grid-area: body;
+        min-width: 0;
+      }
+
+      .alert__name {
+        margin: 4px 0 0;
+        font-size: 22px;
+        line-height: 30px;
+        font-weight: 600;
+        color: var(--text);
+        overflow-wrap: anywhere;
+      }
+
+      .alert__msg {
+        margin: 4px 0 0;
+        font-size: 16px;
+        line-height: 24px;
+        color: var(--muted);
+        overflow-wrap: anywhere;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+
+      .alert__amount {
+        grid-area: amount;
+        align-self: end;
+        font-size: 40px;
+        line-height: 46px;
+        font-weight: 600;
+        color: var(--accent);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage" data-position="center" aria-live="polite"></div>
+    <audio id="sfx" preload="auto"></audio>
+
+    <script>
+      (function () {
+        "use strict";
+
+        var stage = document.getElementById("stage");
+        var sfx = document.getElementById("sfx");
+        var params = new URLSearchParams(window.location.search);
+
+        var config = null;
+        var queue = [];
+        var active = false;
+
+        function el(tag, cls, text) {
+          var node = document.createElement(tag);
+          if (cls) node.className = cls;
+          if (text !== undefined && text !== null) node.textContent = text;
+          return node;
+        }
+
+        function playEventAudio(event) {
+          // TTS takes priority over the optional chime file.
+          if (event.ttsUrl) {
+            sfx.src = event.ttsUrl;
+            sfx.volume = config && config.tts && typeof config.tts.volume === "number" ? config.tts.volume : 1;
+            try {
+              var playing = sfx.play();
+              if (playing && playing.catch) playing.catch(function () {});
+            } catch (error) {
+              /* Autoplay may be blocked outside OBS; the visual still shows. */
+            }
+            return;
+          }
+          if (!config || !config.sound || !config.sound.enabled || !config.sound.file) return;
+          sfx.src = "/alert/sounds/" + encodeURIComponent(config.sound.file);
+          sfx.volume = typeof config.sound.volume === "number" ? config.sound.volume : 0.8;
+          try {
+            var p2 = sfx.play();
+            if (p2 && p2.catch) p2.catch(function () {});
+          } catch (error) {
+            /* ignored */
+          }
+        }
+
+        function render(event) {
+          var wrap = el("div", "alert-wrap");
+          var card = el("article", "alert");
+          card.setAttribute("data-template", config.template);
+          card.setAttribute("data-anim", config.animation);
+
+          var head = el("div", "alert__head");
+          head.appendChild(el("span", "alert__title", config.title));
+          if (config.showChannel && event.channel) {
+            head.appendChild(el("span", "alert__channel", event.channel));
+          }
+          card.appendChild(head);
+
+          var body = el("div", "alert__body");
+          body.appendChild(el("p", "alert__name", event.donatorName));
+          if (config.showMessage && event.message) {
+            body.appendChild(el("p", "alert__msg", event.message));
+          }
+          card.appendChild(body);
+
+          if (config.showAmount && event.amountText) {
+            card.appendChild(el("div", "alert__amount", event.amountText));
+          }
+
+          wrap.appendChild(card);
+          stage.replaceChildren(wrap);
+          requestAnimationFrame(function () {
+            card.classList.add("is-in");
+          });
+          playEventAudio(event);
+
+          var timer = setTimeout(dismiss, config.displayDurationMs);
+
+          function dismiss() {
+            clearTimeout(timer);
+            card.classList.remove("is-in");
+            card.classList.add("is-out");
+            setTimeout(function () {
+              if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+              active = false;
+              pump();
+            }, 400);
+          }
+        }
+
+        function pump() {
+          if (active) return;
+          var next = queue.shift();
+          if (!next) return;
+          active = true;
+          render(next);
+        }
+
+        function onAlert(event) {
+          queue.push(event);
+          pump();
+        }
+
+        function connect() {
+          var source = new EventSource("/alert/events");
+          source.onmessage = function (message) {
+            var event;
+            try {
+              event = JSON.parse(message.data);
+            } catch (error) {
+              return;
+            }
+            if (event && event.type) onAlert(event);
+          };
+        }
+
+        function fallbackConfig() {
+          return {
+            displayDurationMs: 7000,
+            animation: "slide",
+            template: "classic",
+            position: "center",
+            scale: 1.4,
+            accent: "#4cc38a",
+            title: "New support",
+            showAmount: true,
+            showChannel: false,
+            showMessage: true,
+            sound: { enabled: false, file: "", volume: 0.8 },
+            tts: { enabled: false, volume: 1 }
+          };
+        }
+
+        function applyConfig() {
+          document.documentElement.style.setProperty("--accent", config.accent);
+          document.documentElement.style.setProperty("--scale", String(config.scale || 1.4));
+          stage.setAttribute("data-position", config.position);
+          sfx.preload = "auto";
+        }
+
+        function boot() {
+          fetch("/alert/config", { cache: "no-store" })
+            .then(function (response) {
+              return response.json();
+            })
+            .then(function (payload) {
+              config = payload.config || payload;
+            })
+            .catch(function () {
+              config = fallbackConfig();
+            })
+            .then(function () {
+              applyConfig();
+              connect();
+            });
+        }
+
+        boot();
+      })();
+    </script>
+  </body>
+</html>

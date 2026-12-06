@@ -13,6 +13,9 @@ export type AlertEvent = {
   channel: string | null;
   occurredAt: string | null;
   receivedAt: string;
+  // Present only when TTS is enabled for the alert.
+  ttsText?: string;
+  ttsUrl?: string;
 };
 
 export type AlertSubscriber = (event: AlertEvent) => void;

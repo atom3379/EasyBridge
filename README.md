@@ -104,7 +104,10 @@ When the order or transaction module is not wired in, these routes answer `501` 
 
 The Alert module shows Support donations that match no top-up as an OBS overlay. It is optional: Core runs exactly the same when the `modules/alert` folder is missing, and an Alert failure never affects the recorded event.
 
-Enable it in `.env`, then add an OBS Browser Source at `http://localhost:3000/alert/`:
+Enable it in `.env`. The module serves two pages:
+
+- `http://localhost:3000/alert/` - the control panel for a human: config status, live event log, a test-alert button and a TTS preview.
+- `http://localhost:3000/alert/widget` - the OBS Browser Source: a transparent, centered overlay.
 
 ```
 ENABLE_ALERT=true
@@ -113,11 +116,14 @@ ALERT_DEBUG=false
 
 | Route | Purpose |
 | --- | --- |
-| `GET /alert/` | OBS browser source (transparent overlay) |
+| `GET /alert/` (also `/alert/control`) | Control panel (human) |
+| `GET /alert/widget` | OBS browser source (transparent overlay) |
 | `GET /alert/config` | Effective, sanitized config |
 | `GET /alert/events` | SSE stream (`text/event-stream`) |
 | `GET /alert/history` | Recent events (in-memory ring buffer) |
 | `GET /alert/sounds/:file` | Serve a sound from `modules/alert/sounds/` |
+| `GET /alert/tts/:id` | Synthesized TTS audio for one event |
+| `POST /alert/tts/preview` | Preview TTS for text `{ "text": "..." }` |
 | `POST /alert/test` | Inject a synthetic alert for testing |
 
 ### Customize
@@ -131,16 +137,31 @@ Edit `modules/alert/config/alert.config.json` (copy `alert.config.example.json` 
 | `displayDurationMs` | How long a card stays (1000-60000) |
 | `animation` | `slide`, `fade` or `pop` |
 | `template` | `classic` or `banner` |
-| `position` | `bottom-center`, `bottom-left`, `bottom-right`, `top-center`, `top-left`, `top-right` |
+| `position` | `center`, `bottom-center`, `bottom-left`, `bottom-right`, `top-center`, `top-left`, `top-right` |
+| `scale` | Overlay zoom, 0.5-3 (default 1.4); the widget is centered and larger by default |
 | `accent` | Hex color for the amount and accent rule |
 | `title` | Small label above the donator name |
 | `showAmount` / `showChannel` / `showMessage` | Toggle each row |
 | `currencySymbol` | Prefix for the amount, e.g. `฿` |
 | `sound.enabled` / `sound.file` / `sound.volume` | Play a file from `modules/alert/sounds/` |
+| `tts.enabled` | Speak each donation with gTTS (off by default; needs Python + gTTS) |
+| `tts.lang` / `tts.slow` | gTTS language code (default `th`) and slow speech |
+| `tts.template` | Spoken text; tokens `{donatorName}`, `{amount}`, `{amountText}`, `{message}`, `{channel}` |
+| `tts.volume` | Spoken audio volume, 0-1 |
+
+### Text-to-speech (gTTS)
+
+Set `tts.enabled` to `true` to speak each Support donation. Audio is synthesized with [gTTS](https://pypi.org/project/gTTS/) through the local Python interpreter:
+
+```
+pip install gTTS
+```
+
+If Python or gTTS is missing, the module keeps working and simply stays silent; the control panel shows the reason. Audio is cached under `modules/alert/sounds/tts/` (git-ignored) and served at `GET /alert/tts/:id`. gTTS needs internet access to reach Google's TTS endpoint.
 
 ### Debug mode
 
-Set `ALERT_DEBUG=true` in `.env`, or open the overlay with `?debug=1` (`http://localhost:3000/alert/?debug=1`). The panel shows the connection state, a live event log and a **Send test alert** button that calls `POST /alert/test`; the button also exercises the overlay without EasyDonate.
+The control panel always has a **Debug** button, and the debug panel opens automatically when `debug` is set in the config, when `ALERT_DEBUG=true` is set in `.env`, or when the page is opened with `?debug=1` (`http://localhost:3000/alert/?debug=1`). It shows the override status (loaded, config path, error), TTS availability, the raw config and the last event. The widget has no debug UI: it always renders the overlay exactly as OBS sees it.
 
 ### Install and remove
 

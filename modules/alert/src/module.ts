@@ -9,21 +9,30 @@ import type { Logger } from "../../../src/logging/logger.ts";
 import { fromMinor, minorUnitsFor, toMinor } from "../../../src/money.ts";
 import type { AlertEvent } from "./broadcaster.ts";
 import { createBroadcaster } from "./broadcaster.ts";
+import type { AlertConfig } from "./config.ts";
 import { loadAlertConfig } from "./config.ts";
+import type { TtsEngine } from "./tts.ts";
+import { createTtsEngine } from "./tts.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MODULE_ROOT = resolve(HERE, "..");
 const BROWSER_SOURCE_DIR = join(MODULE_ROOT, "browser-source");
 const SOUNDS_DIR = join(MODULE_ROOT, "sounds");
-const INDEX_HTML = join(BROWSER_SOURCE_DIR, "index.html");
+const TTS_DIR = join(SOUNDS_DIR, "tts");
+const CONTROL_HTML = join(BROWSER_SOURCE_DIR, "control.html");
+const WIDGET_HTML = join(BROWSER_SOURCE_DIR, "widget.html");
 
 const PING_INTERVAL_MS = 15000;
+const JOB_TTL_MS = 120000;
+const MAX_TTS_CHARS = 400;
 
 export type AlertModuleOptions = {
   logger: Logger;
   configPath: string;
   debug?: boolean;
   now?: () => Date;
+  // Tests can inject a fake engine; null forces TTS off regardless of config.
+  tts?: TtsEngine | null;
 };
 
 function contentTypeFor(name: string): string {
@@ -45,6 +54,12 @@ function contentTypeFor(name: string): string {
   }
 }
 
+function plainAmount(amountMinor: number | null, currency: string | null): string {
+  if (amountMinor === null) return "";
+  const code = currency ?? "THB";
+  return fromMinor(amountMinor, code).toLocaleString("en-US", { maximumFractionDigits: 2 });
+}
+
 function formatAmount(
   amountMinor: number | null,
   currency: string | null,
@@ -64,6 +79,20 @@ function pickString(value: unknown, fallback: string): string {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : fallback;
 }
 
+function renderTemplate(template: string, donation: AlertDonation, config: AlertConfig): string {
+  const tokens: Record<string, string> = {
+    donatorName: donation.donatorName,
+    amount: plainAmount(donation.amountMinor, donation.currency),
+    amountText: formatAmount(donation.amountMinor, donation.currency, config.currencySymbol) ?? "",
+    message: donation.message ?? "",
+    channel: donation.channel ?? "",
+    currency: donation.currency ?? "",
+  };
+  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
+    key in tokens ? tokens[key] : match,
+  );
+}
+
 export function createAlertModule(options: AlertModuleOptions): AlertModule {
   const { logger } = options;
   const now = options.now ?? (() => new Date());
@@ -71,21 +100,51 @@ export function createAlertModule(options: AlertModuleOptions): AlertModule {
   const config = loaded.config;
   const broadcaster = createBroadcaster();
 
+  let tts: TtsEngine | null;
+  if (options.tts !== undefined) {
+    tts = options.tts;
+  } else if (config.tts.enabled) {
+    tts = createTtsEngine({
+      logger,
+      cacheDir: TTS_DIR,
+      lang: config.tts.lang,
+      slow: config.tts.slow,
+    });
+  } else {
+    tts = null;
+  }
+
   type Client = { res: ServerResponse; ping: NodeJS.Timeout };
   const clients = new Set<Client>();
-  let indexHtmlCache: string | null = null;
+  const ttsJobs = new Map<string, Promise<string>>();
+  let controlHtmlCache: string | null = null;
+  let widgetHtmlCache: string | null = null;
 
-  function readIndexHtml(): string {
-    if (indexHtmlCache !== null) return indexHtmlCache;
+  function readHtml(path: string, cache: string | null, label: string): string {
+    if (cache !== null) return cache;
     try {
-      indexHtmlCache = readFileSync(INDEX_HTML, "utf8");
+      return readFileSync(path, "utf8");
     } catch {
-      indexHtmlCache =
-        "<!doctype html><meta charset=\"utf-8\"><title>EasyBridge Alert</title>" +
-        "<body style=\"font-family:system-ui;background:#141415;color:#ededed\">" +
-        "<p>The browser source file is missing. Reinstall the alert module.</p>";
+      return (
+        `<!doctype html><meta charset="utf-8"><title>EasyBridge Alert</title>` +
+        `<body style="font-family:system-ui;background:#141415;color:#ededed">` +
+        `<p>The ${label} file is missing. Reinstall the alert module.</p>`
+      );
     }
-    return indexHtmlCache;
+  }
+
+  function startTtsJob(eventId: string, text: string): void {
+    if (tts === null) return;
+    const job = tts.synthesize(text);
+    ttsJobs.set(eventId, job);
+    const timer = setTimeout(() => ttsJobs.delete(eventId), JOB_TTL_MS);
+    timer.unref();
+    job.catch((error: unknown) => {
+      logger.warn("alert tts synthesis failed", {
+        eventId,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    });
   }
 
   function toAlertEvent(donation: AlertDonation, type: AlertEvent["type"]): AlertEvent {
@@ -104,18 +163,30 @@ export function createAlertModule(options: AlertModuleOptions): AlertModule {
     };
   }
 
+  function decorateAndPublish(donation: AlertDonation, type: AlertEvent["type"]): AlertEvent {
+    const event = toAlertEvent(donation, type);
+    if (tts !== null) {
+      const text = renderTemplate(config.tts.template, donation, config).slice(0, MAX_TTS_CHARS);
+      event.ttsText = text;
+      event.ttsUrl = `/alert/tts/${event.id}`;
+      startTtsJob(event.id, text);
+    }
+    broadcaster.publish(event);
+    return event;
+  }
+
   function notify(donation: AlertDonation): void {
     if (!config.enabled) {
       logger.debug("alert notify skipped (disabled)");
       return;
     }
-    const event = toAlertEvent(donation, "donation");
-    broadcaster.publish(event);
+    const event = decorateAndPublish(donation, "donation");
     logger.info("alert dispatched", {
       eventId: donation.eventId,
       subscribers: clients.size,
       amountMinor: donation.amountMinor,
       currency: donation.currency,
+      tts: event.ttsUrl !== undefined,
     });
   }
 
@@ -126,16 +197,31 @@ export function createAlertModule(options: AlertModuleOptions): AlertModule {
       error: loaded.error,
       enabled: config.enabled,
       debug: config.debug,
+      tts: tts === null ? "off" : tts.available ? "ready" : "unavailable",
     });
 
-    const servePage = (_request: unknown, reply: FastifyReply): unknown => {
+    const serveControl = (_request: unknown, reply: FastifyReply): unknown => {
+      controlHtmlCache = controlHtmlCache ?? readHtml(CONTROL_HTML, controlHtmlCache, "control page");
       return reply
         .type("text/html; charset=utf-8")
         .header("cache-control", "no-store")
-        .send(readIndexHtml());
+        .send(controlHtmlCache);
     };
-    app.get("/alert", servePage);
-    app.get("/alert/", servePage);
+    const serveWidget = (_request: unknown, reply: FastifyReply): unknown => {
+      widgetHtmlCache = widgetHtmlCache ?? readHtml(WIDGET_HTML, widgetHtmlCache, "widget page");
+      return reply
+        .type("text/html; charset=utf-8")
+        .header("cache-control", "no-store")
+        .send(widgetHtmlCache);
+    };
+
+    // Human-facing control panel and the OBS overlay are separate pages.
+    app.get("/alert", serveControl);
+    app.get("/alert/", serveControl);
+    app.get("/alert/control", serveControl);
+    app.get("/alert/control/", serveControl);
+    app.get("/alert/widget", serveWidget);
+    app.get("/alert/widget/", serveWidget);
 
     app.get("/alert/config", (_request, reply) => {
       return reply.header("cache-control", "no-store").send({
@@ -145,6 +231,8 @@ export function createAlertModule(options: AlertModuleOptions): AlertModule {
         configPath: loaded.path,
         error: loaded.error,
         subscribers: clients.size,
+        ttsAvailable: tts !== null && tts.available,
+        ttsReason: tts === null ? null : tts.reason,
       });
     });
 
@@ -202,6 +290,70 @@ export function createAlertModule(options: AlertModuleOptions): AlertModule {
       return reply.type(contentTypeFor(name)).send(readFileSync(full));
     });
 
+    function sendAudio(reply: FastifyReply, file: string): unknown {
+      return reply
+        .type("audio/mpeg")
+        .header("cache-control", "no-store")
+        .send(readFileSync(file));
+    }
+
+    // The widget requests this as soon as an event with a ttsUrl arrives; the
+    // route waits for the (already running) synthesis job instead of redoing it.
+    app.get("/alert/tts/:id", async (request, reply) => {
+      const params = request.params as { id?: string };
+      const id = params.id ?? "";
+      if (!/^[0-9a-fA-F-]{6,64}$/.test(id)) {
+        return reply.status(400).send({ ok: false, error: "INVALID_ID" });
+      }
+      if (tts === null) {
+        return reply.status(503).send({ ok: false, error: "TTS_DISABLED" });
+      }
+      const job = ttsJobs.get(id);
+      if (job === undefined) {
+        return reply.status(404).send({ ok: false, error: "TTS_NOT_FOUND" });
+      }
+      try {
+        const file = await job;
+        return sendAudio(reply, file);
+      } catch (error) {
+        return reply.status(502).send({
+          ok: false,
+          error: "TTS_FAILED",
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    });
+
+    // Control-panel preview: synthesize arbitrary text on demand.
+    app.post("/alert/tts/preview", async (request, reply) => {
+      if (tts === null) {
+        return reply.status(503).send({ ok: false, error: "TTS_DISABLED" });
+      }
+      if (!tts.available) {
+        return reply
+          .status(503)
+          .send({ ok: false, error: "TTS_UNAVAILABLE", message: tts.reason });
+      }
+      const body =
+        typeof request.body === "object" && request.body !== null && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {};
+      const text = pickString(body.text, "").slice(0, MAX_TTS_CHARS);
+      if (text === "") {
+        return reply.status(400).send({ ok: false, error: "TEXT_REQUIRED" });
+      }
+      try {
+        const file = await tts.synthesize(text);
+        return sendAudio(reply, file);
+      } catch (error) {
+        return reply.status(502).send({
+          ok: false,
+          error: "TTS_FAILED",
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    });
+
     // Debug convenience: inject a synthetic alert without a real webhook.
     app.post("/alert/test", (request, reply) => {
       const body =
@@ -218,15 +370,14 @@ export function createAlertModule(options: AlertModuleOptions): AlertModule {
         eventId: randomUUID(),
         sourceEventId: "test",
         donatorName: pickString(body.donatorName, "Test Donator"),
-        message: pickString(body.message, "This is a test alert from the debug panel."),
+        message: pickString(body.message, "This is a test alert from the control panel."),
         amountMinor,
         currency,
         channel: pickString(body.channel, "TRUEWALLET_ANGPAO"),
         occurredAt: stamp,
         receivedAt: stamp,
       };
-      const event = toAlertEvent(donation, "test");
-      broadcaster.publish(event);
+      const event = decorateAndPublish(donation, "test");
       return reply.status(202).send({ ok: true, event, subscribers: clients.size });
     });
   }

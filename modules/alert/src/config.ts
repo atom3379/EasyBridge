@@ -12,6 +12,14 @@ export type AlertSoundConfig = {
   volume: number;
 };
 
+export type AlertTtsConfig = {
+  enabled: boolean;
+  lang: string;
+  slow: boolean;
+  template: string;
+  volume: number;
+};
+
 export type AlertConfig = {
   enabled: boolean;
   debug: boolean;
@@ -19,6 +27,7 @@ export type AlertConfig = {
   animation: AlertAnimation;
   template: string;
   position: string;
+  scale: number;
   accent: string;
   title: string;
   showAmount: boolean;
@@ -26,11 +35,13 @@ export type AlertConfig = {
   showMessage: boolean;
   currencySymbol: string;
   sound: AlertSoundConfig;
+  tts: AlertTtsConfig;
 };
 
 export const ALERT_ANIMATIONS: readonly AlertAnimation[] = ["slide", "fade", "pop"];
 
 export const ALERT_POSITIONS: readonly string[] = [
+  "center",
   "bottom-center",
   "bottom-left",
   "bottom-right",
@@ -39,13 +50,16 @@ export const ALERT_POSITIONS: readonly string[] = [
   "top-right",
 ];
 
+export const DEFAULT_TTS_TEMPLATE = "\u0E02\u0E2D\u0E1A\u0E04\u0E38\u0E13 {donatorName} \u0E17\u0E35\u0E48\u0E2A\u0E19\u0E31\u0E1A\u0E2A\u0E19\u0E38\u0E19 {amount} \u0E1A\u0E32\u0E17";
+
 export const DEFAULT_ALERT_CONFIG: AlertConfig = {
   enabled: true,
   debug: false,
-  displayDurationMs: 6000,
+  displayDurationMs: 7000,
   animation: "slide",
   template: "classic",
-  position: "bottom-center",
+  position: "center",
+  scale: 1.4,
   accent: "#4cc38a",
   title: "New support",
   showAmount: true,
@@ -53,6 +67,7 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
   showMessage: true,
   currencySymbol: "\u0E3F",
   sound: { enabled: false, file: "", volume: 0.8 },
+  tts: { enabled: false, lang: "th", slow: false, template: DEFAULT_TTS_TEMPLATE, volume: 1 },
 };
 
 export type AlertConfigLoadResult = {
@@ -100,6 +115,7 @@ function applyRaw(config: AlertConfig, raw: Record<string, unknown>): void {
   config.animation = pickEnum(raw.animation, ALERT_ANIMATIONS, config.animation);
   config.template = pickString(raw.template, config.template);
   config.position = pickEnum(raw.position, ALERT_POSITIONS, config.position);
+  config.scale = pickNumber(raw.scale, config.scale, 0.5, 3);
   config.accent = pickHexColor(raw.accent, config.accent);
   config.title = pickString(raw.title, config.title);
   config.showAmount = pickBool(raw.showAmount, config.showAmount);
@@ -111,6 +127,14 @@ function applyRaw(config: AlertConfig, raw: Record<string, unknown>): void {
     config.sound.enabled = pickBool(sound.enabled, config.sound.enabled);
     config.sound.file = pickString(sound.file, config.sound.file);
     config.sound.volume = pickNumber(sound.volume, config.sound.volume, 0, 1);
+  }
+  const tts = asRecord(raw.tts);
+  if (tts !== null) {
+    config.tts.enabled = pickBool(tts.enabled, config.tts.enabled);
+    config.tts.lang = pickString(tts.lang, config.tts.lang);
+    config.tts.slow = pickBool(tts.slow, config.tts.slow);
+    config.tts.template = pickString(tts.template, config.tts.template);
+    config.tts.volume = pickNumber(tts.volume, config.tts.volume, 0, 1);
   }
 }
 
