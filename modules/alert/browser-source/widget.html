@@ -195,11 +195,38 @@
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
       }
+
+      /* Optional skip pill. Hidden by default so it never shows in an OBS
+         capture; open the widget with ?skipbtn=1 to reveal it for local
+         testing. The control panel's Skip button works without it. */
+      #skip {
+        position: fixed;
+        top: 16px;
+        right: 16px;
+        display: none;
+        padding: 8px 14px;
+        font-family: var(--font);
+        font-size: 13px;
+        line-height: 1;
+        font-weight: 500;
+        color: var(--text);
+        background: var(--card);
+        border: 1px solid var(--card-line);
+        border-radius: 999px;
+        cursor: pointer;
+        pointer-events: auto;
+      }
+
+      body[data-skipbtn="1"] #skip {
+        display: inline-block;
+      }
     </style>
   </head>
   <body>
     <div id="stage" data-position="center" aria-live="polite"></div>
     <audio id="sfx" preload="auto"></audio>
+    <audio id="tts" preload="auto"></audio>
+    <button id="skip" type="button">Skip current</button>
 
     <script>
       (function () {
@@ -207,11 +234,15 @@
 
         var stage = document.getElementById("stage");
         var sfx = document.getElementById("sfx");
+        var voice = document.getElementById("tts");
+        var skipBtn = document.getElementById("skip");
         var params = new URLSearchParams(window.location.search);
 
         var config = null;
         var queue = [];
         var active = false;
+        // Set by the card currently on screen so the skip control can end it.
+        var currentDismiss = null;
 
         function el(tag, cls, text) {
           var node = document.createElement(tag);
@@ -220,28 +251,61 @@
           return node;
         }
 
+        function stopAudio() {
+          sfx.onended = null;
+          sfx.onerror = null;
+          try { sfx.pause(); } catch (error) { /* not playing */ }
+          try { voice.pause(); } catch (error) { /* not playing */ }
+          sfx.removeAttribute("src");
+          voice.removeAttribute("src");
+        }
+
+        function playOn(element, url, volume) {
+          element.volume = typeof volume === "number" ? volume : 1;
+          element.src = url;
+          try {
+            return element.play();
+          } catch (error) {
+            // Autoplay may be blocked outside OBS; the visual still shows.
+            return null;
+          }
+        }
+
+        // Plays the optional chime first, then the TTS voice clip once the chime
+        // ends, so both are heard in order. With the chime off (or missing) the
+        // voice clip starts immediately. If the chime cannot start at all, TTS is
+        // still attempted so a blocked chime never swallows the speech.
         function playEventAudio(event) {
-          // TTS takes priority over the optional chime file.
-          if (event.ttsUrl) {
-            sfx.src = event.ttsUrl;
-            sfx.volume = config && config.tts && typeof config.tts.volume === "number" ? config.tts.volume : 1;
-            try {
-              var playing = sfx.play();
-              if (playing && playing.catch) playing.catch(function () {});
-            } catch (error) {
-              /* Autoplay may be blocked outside OBS; the visual still shows. */
-            }
+          stopAudio();
+          var sound = config && config.sound;
+          var tts = config && config.tts;
+          var ttsVolume = tts && typeof tts.volume === "number" ? tts.volume : 1;
+          var voiceStarted = false;
+
+          function startVoice() {
+            if (voiceStarted || !event.ttsUrl) return;
+            voiceStarted = true;
+            var requested = playOn(voice, event.ttsUrl, ttsVolume);
+            if (requested && requested.catch) requested.catch(function () {});
+          }
+
+          if (sound && sound.enabled && sound.file) {
+            var chimeVolume = typeof sound.volume === "number" ? sound.volume : 0.8;
+            sfx.onended = function () {
+              sfx.onended = null;
+              startVoice();
+            };
+            sfx.onerror = function () {
+              sfx.onerror = null;
+              startVoice();
+            };
+            var chime = playOn(sfx, "/alert/sounds/" + encodeURIComponent(sound.file), chimeVolume);
+            // A rejected play() promise (e.g. blocked autoplay) may not fire
+            // onerror, so fall through to TTS explicitly.
+            if (chime && chime.catch) chime.catch(function () { startVoice(); });
             return;
           }
-          if (!config || !config.sound || !config.sound.enabled || !config.sound.file) return;
-          sfx.src = "/alert/sounds/" + encodeURIComponent(config.sound.file);
-          sfx.volume = typeof config.sound.volume === "number" ? config.sound.volume : 0.8;
-          try {
-            var p2 = sfx.play();
-            if (p2 && p2.catch) p2.catch(function () {});
-          } catch (error) {
-            /* ignored */
-          }
+          startVoice();
         }
 
         function render(event) {
@@ -277,9 +341,14 @@
           playEventAudio(event);
 
           var timer = setTimeout(dismiss, config.displayDurationMs);
+          var closed = false;
 
           function dismiss() {
+            if (closed) return;
+            closed = true;
             clearTimeout(timer);
+            stopAudio();
+            if (currentDismiss === dismiss) currentDismiss = null;
             card.classList.remove("is-in");
             card.classList.add("is-out");
             setTimeout(function () {
@@ -288,6 +357,9 @@
               pump();
             }, 400);
           }
+
+          // Register this card so the skip control can end it early.
+          currentDismiss = dismiss;
         }
 
         function pump() {
@@ -296,6 +368,13 @@
           if (!next) return;
           active = true;
           render(next);
+        }
+
+        // Ends the alert on screen right now (and its audio) so the next queued
+        // donation can show. Driven by the skip hotkey, the optional skip button
+        // or a {"type":"skip"} frame from the control panel.
+        function skipCurrent() {
+          if (currentDismiss) currentDismiss();
         }
 
         function onAlert(event) {
@@ -317,6 +396,10 @@
               if (config) applyConfig();
               return;
             }
+            if (event && event.type === "skip") {
+              skipCurrent();
+              return;
+            }
             if (event && event.type) onAlert(event);
           };
         }
@@ -333,7 +416,7 @@
             showAmount: true,
             showChannel: false,
             showMessage: true,
-            sound: { enabled: false, file: "", volume: 0.8 },
+            sound: { enabled: true, file: "notify.wav", volume: 0.8 },
             tts: { enabled: true, engine: "auto", volume: 1 }
           };
         }
@@ -360,6 +443,26 @@
               applyConfig();
               connect();
             });
+        }
+
+        // Skip the current alert with Esc, Enter, Space or "s" - handy when
+        // testing in a normal browser. In OBS use the control panel's Skip button
+        // (it reaches every widget over SSE). The skip pill shows only with
+        // ?skipbtn=1 so it never appears in a capture by default.
+        window.addEventListener("keydown", function (event) {
+          if (
+            event.key === "Escape" ||
+            event.key === "Enter" ||
+            event.key === " " ||
+            event.key === "s"
+          ) {
+            skipCurrent();
+          }
+        });
+
+        skipBtn.addEventListener("click", skipCurrent);
+        if (params.get("skipbtn") === "1") {
+          document.body.setAttribute("data-skipbtn", "1");
         }
 
         boot();

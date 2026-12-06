@@ -60,6 +60,27 @@ EasyDonate sends a JSON body. Field mapping:
 
 Responses: `202` recorded (or rejected-but-recorded), `200` duplicate, `401` unauthorized, `400` malformed body.
 
+### Testing the webhook
+
+With the server running (`npm start`, default `http://localhost:3000`):
+
+1. Open the control panel at `http://localhost:3000/alert/` and the overlay at `http://localhost:3000/alert/widget` (add `?skipbtn=1` if you want the skip pill).
+2. Send a Support donation. A Support requires a human name in `donatorName` and free text in `donateMessage`; an identity hash plus an Order ID is classified as a top-up candidate and shows no alert.
+
+PowerShell:
+
+```powershell
+Invoke-RestMethod -Uri http://localhost:3000/webhook/easydonate -Method Post -ContentType application/json -Body '{"referenceNo":"EZDN-TEST-001","channelName":"TRUEWALLET_ANGPAO","donatorName":"Tester","donateMessage":"hello","amount":100,"time":"2024-01-15T10:30:00.000Z"}'
+```
+
+curl (macOS/Linux):
+
+```
+curl -s -X POST http://localhost:3000/webhook/easydonate -H 'content-type: application/json' -d '{"referenceNo":"EZDN-TEST-002","channelName":"TRUEWALLET_ANGPAO","donatorName":"Tester","donateMessage":"hello","amount":100,"time":"2024-01-15T10:30:00.000Z"}'
+```
+
+Expect `202` with `classification` `SUPPORT`. The overlay shows the card, plays the chime then the spoken message, and `GET /alert/history` lists the event with a `ttsUrl`. Change `referenceNo` on every retest: the same `referenceNo` is deduplicated and answers `200` without a new alert. If `WEBHOOK_SECRET` is set in `.env`, also send it as the `x-easybridge-secret` header (or `?secret=`, or `Authorization: Bearer <secret>`).
+
 ## Classification
 
 | `donatorName` | `donateMessage` | Result |
@@ -126,6 +147,7 @@ ALERT_DEBUG=false
 | `GET /alert/tts/:id` | Synthesized TTS audio for one event |
 | `POST /alert/tts/preview` | Preview TTS for text `{ "text": "..." }` |
 | `POST /alert/test` | Inject a synthetic alert for testing |
+| `POST /alert/skip` | Ask every open widget to drop the alert it is showing now |
 
 ### Customize
 
@@ -144,7 +166,7 @@ Edit `modules/alert/config/alert.config.json` (copy `alert.config.example.json` 
 | `title` | Small label above the donator name |
 | `showAmount` / `showChannel` / `showMessage` | Toggle each row |
 | `currencySymbol` | Prefix for the amount, e.g. `฿` |
-| `sound.enabled` / `sound.file` / `sound.volume` | Play a file from `modules/alert/sounds/` |
+| `sound.enabled` / `sound.file` / `sound.volume` | Chime played **before** the TTS voice clip; ships on with `notify.wav` (see `modules/alert/sounds/`) |
 | `tts.enabled` | Speak each donation (on by default; no Python required) |
 | `tts.engine` | `auto` (default; Google first, gTTS fallback), `google` (pure-Node Google Translate) or `gtts` (Python) |
 | `tts.lang` / `tts.slow` | Language code (default `th`) and slow speech |
@@ -160,6 +182,18 @@ TTS is on by default (`tts.enabled`). Audio is synthesized **without Python** by
 - `gtts` - [gTTS](https://pypi.org/project/gTTS/) through the local Python interpreter (`pip install gTTS`).
 
 Text longer than Google's ~200-character limit is split and the MP3 chunks are concatenated. If no backend can run, the module keeps working and simply stays silent; the control panel shows the reason. Audio is cached under `modules/alert/sounds/tts/` (git-ignored) and served at `GET /alert/tts/:id`. The backend needs internet access to reach Google's TTS endpoint, and TTS can be toggled from the control panel's Settings panel.
+
+### Alert chime and skipping
+
+Each donation plays the **chime first, then the TTS voice clip** once the chime ends. The chime ships enabled (`sound.enabled`, file `notify.wav`); set it to `false` to hear the voice clip immediately. If the chime cannot start (for example autoplay is blocked), the voice clip still plays. The card's entry animation always runs when an alert shows.
+
+To clear the donation on screen early, use any of:
+
+- the **Skip current** button on the control panel (`POST /alert/skip`) - it reaches every open widget over SSE;
+- in a normal browser, the `Esc`, `Enter`, `Space` or `s` key on the widget page;
+- the optional skip pill shown by opening the widget with `?skipbtn=1` (hidden by default so it never appears in an OBS capture).
+
+Skipping stops the current card and its audio and moves on to the next queued donation.
 
 ### Debug mode
 

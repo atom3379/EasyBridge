@@ -141,20 +141,25 @@ export function createAlertModule(options: AlertModuleOptions): AlertModule {
     }
   }
 
-  // Pushes the effective config to every connected browser source so widgets and
-  // the control panel update live. This writes straight to the sockets instead
-  // of going through the broadcaster, so config pushes never enter the alert
-  // history or the event log.
-  function broadcastConfig(): void {
-    const payload = `data: ${JSON.stringify({ type: "config", config })}\n\n`;
+  // Writes one SSE frame straight to every connected browser source. Transport
+  // frames (config, skip) bypass the broadcaster on purpose, so they never enter
+  // the alert history or the event log.
+  function broadcastFrame(payload: unknown): void {
+    const frame = `data: ${JSON.stringify(payload)}\n\n`;
     for (const client of clients) {
       if (client.res.writableEnded) continue;
       try {
-        client.res.write(payload);
+        client.res.write(frame);
       } catch {
         // Socket is going away; its close handler performs the cleanup.
       }
     }
+  }
+
+  // Pushes the effective config to every connected widget and the control panel
+  // so their live UI updates immediately.
+  function broadcastConfig(): void {
+    broadcastFrame({ type: "config", config });
   }
 
   function startTtsJob(eventId: string, text: string): void {
@@ -447,6 +452,15 @@ export function createAlertModule(options: AlertModuleOptions): AlertModule {
       };
       const event = decorateAndPublish(donation, "test");
       return reply.status(202).send({ ok: true, event, subscribers: clients.size });
+    });
+
+    // Control-panel action: tell every open widget to skip the alert it is
+    // showing right now (and stop its audio) so the next queued donation shows.
+    // This is a transport-only frame and never enters the alert history.
+    app.post("/alert/skip", (_request, reply) => {
+      broadcastFrame({ type: "skip" });
+      logger.info("alert skip requested", { subscribers: clients.size });
+      return reply.send({ ok: true, subscribers: clients.size });
     });
   }
 

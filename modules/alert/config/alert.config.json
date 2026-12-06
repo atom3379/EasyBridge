@@ -13,8 +13,8 @@
   "showMessage": true,
   "currencySymbol": "\u0E3F",
   "sound": {
-    "enabled": false,
-    "file": "",
+    "enabled": true,
+    "file": "notify.wav",
     "volume": 0.8
   },
   "tts": {

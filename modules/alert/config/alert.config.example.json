@@ -14,7 +14,7 @@
   "currencySymbol": "\u0E3F",
   "sound": {
     "enabled": true,
-    "file": "notify.mp3",
+    "file": "notify.wav",
     "volume": 0.6
   },
   "tts": {

@@ -351,6 +351,28 @@ test("committed alert config ships with TTS enabled on the auto engine", () => {
   assert.equal(result.config.tts.engine, "auto");
 });
 
+test("skip route tells widgets to drop the current alert without recording one", async () => {
+  const config = loadConfig({});
+  const db = openDatabase(":memory:");
+  const repository = createEventRepository(db);
+  const logger = createLogger({ level: "error" });
+  const alert = createAlertModule({ logger, configPath: COMMITTED_CONFIG, now: NOW });
+  const app = buildApp({ config, repository, logger, alert, now: NOW });
+  alert.register(app);
+
+  const skip = await app.inject({ method: "POST", url: "/alert/skip" });
+  assert.equal(skip.statusCode, 200);
+  assert.equal(skip.json().ok, true);
+  assert.equal(skip.json().subscribers, 0);
+
+  // The skip frame is transport-only: it never enters the alert history.
+  const history = await app.inject({ method: "GET", url: "/alert/history" });
+  assert.equal(history.json().events.length, 0);
+
+  alert.close();
+  await app.close();
+});
+
 test("pure-Node Google TTS backend writes an MP3 without Python", async () => {
   const dir = mkdtempSync(join(tmpdir(), "easybridge-gtts-"));
   const logger = createLogger({ level: "error" });

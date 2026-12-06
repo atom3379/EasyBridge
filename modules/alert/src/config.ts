@@ -10,6 +10,9 @@ export type AlertTtsEngine = "auto" | "google" | "gtts";
 
 export type AlertSoundConfig = {
   enabled: boolean;
+  // Name of a file in modules/alert/sounds, served by /alert/sounds/:file. A
+  // bundled "notify.wav" chime plays by default so an alert is audible without
+  // any setup; set it to "" to run silent and rely on TTS alone.
   file: string;
   volume: number;
 };
@@ -71,7 +74,7 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
   showChannel: false,
   showMessage: true,
   currencySymbol: "\u0E3F",
-  sound: { enabled: false, file: "", volume: 0.8 },
+  sound: { enabled: true, file: "notify.wav", volume: 0.8 },
   tts: { enabled: true, engine: "auto", lang: "th", slow: false, template: DEFAULT_TTS_TEMPLATE, volume: 1 },
 };
 

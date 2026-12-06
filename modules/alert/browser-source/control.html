@@ -422,6 +422,7 @@
       </div>
       <div class="topbar-actions">
         <span class="tag" id="subs">0 listeners</span>
+        <button class="btn" id="skipBtn" type="button">Skip current</button>
         <a class="btn" id="widgetLink" href="/alert/widget" target="_blank" rel="noopener"
           >Open widget</a
         >
@@ -555,6 +556,25 @@
                 <label><input id="sShowChannel" type="checkbox" /> channel</label>
                 <label><input id="sShowMessage" type="checkbox" /> message</label>
               </div>
+            </div>
+
+            <h2>Alert sound</h2>
+            <div class="row-2">
+              <div class="field">
+                <label for="sSoundEnabled">Sound</label>
+                <select id="sSoundEnabled">
+                  <option value="true">on</option>
+                  <option value="false">off</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="sSoundVolume">Volume</label>
+                <input id="sSoundVolume" type="number" min="0" max="1" step="0.05" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="sSoundFile">Sound file (in modules/alert/sounds)</label>
+              <input id="sSoundFile" autocomplete="off" />
             </div>
 
             <h2>Text-to-speech</h2>
@@ -768,6 +788,27 @@
           setDebug(open);
         });
 
+        // Ask every open widget to skip the alert it is showing right now.
+        $("skipBtn").addEventListener("click", function () {
+          var btn = $("skipBtn");
+          var label = btn.textContent;
+          btn.disabled = true;
+          fetch("/alert/skip", { method: "POST" })
+            .then(function (res) {
+              return res.json();
+            })
+            .catch(function () {
+              return { ok: false };
+            })
+            .then(function (json) {
+              btn.textContent = json && json.ok ? "Skipped" : "Skip failed";
+              setTimeout(function () {
+                btn.textContent = label;
+                btn.disabled = false;
+              }, 900);
+            });
+        });
+
         $("testForm").addEventListener("submit", function (e) {
           e.preventDefault();
           var body = {
@@ -851,6 +892,7 @@
 
         function fillSettings(config) {
           var tts = config.tts || {};
+          var sound = config.sound || {};
           $("sEnabled").value = config.enabled ? "true" : "false";
           $("sPosition").value = config.position;
           $("sAnimation").value = config.animation;
@@ -863,6 +905,9 @@
           $("sShowAmount").checked = !!config.showAmount;
           $("sShowChannel").checked = !!config.showChannel;
           $("sShowMessage").checked = !!config.showMessage;
+          $("sSoundEnabled").value = sound.enabled ? "true" : "false";
+          $("sSoundVolume").value = String(sound.volume);
+          $("sSoundFile").value = sound.file;
           $("sTtsEnabled").value = tts.enabled ? "true" : "false";
           $("sTtsEngine").value = tts.engine;
           $("sTtsLang").value = tts.lang;
@@ -885,6 +930,11 @@
             showAmount: $("sShowAmount").checked,
             showChannel: $("sShowChannel").checked,
             showMessage: $("sShowMessage").checked,
+            sound: {
+              enabled: $("sSoundEnabled").value === "true",
+              file: $("sSoundFile").value.trim(),
+              volume: parseFloat($("sSoundVolume").value),
+            },
             tts: {
               enabled: $("sTtsEnabled").value === "true",
               engine: $("sTtsEngine").value,
@@ -959,6 +1009,9 @@
             }
             if (event && event.type === "config") {
               renderConfig(Object.assign({}, lastPayload || {}, { config: event.config }));
+              return;
+            }
+            if (event && event.type === "skip") {
               return;
             }
             if (event && event.type) {

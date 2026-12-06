@@ -12,6 +12,7 @@ coverage/
 # User-supplied alert audio (keep the folder and its readme)
 modules/alert/sounds/*
 !modules/alert/sounds/readme.md
+!modules/alert/sounds/notify.wav
 !modules/alert/sounds/tts/
 
 # Generated gTTS cache (keep the folder and its readme)
