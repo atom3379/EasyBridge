@@ -15,6 +15,8 @@ export type Config = {
   webhookSecret: string;
   apiToken: string;
   enableAlert: boolean;
+  alertConfigPath: string;
+  alertDebug: boolean;
   ambiguousAs: "INVALID" | "SUPPORT";
 };
 
@@ -85,6 +87,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     webhookSecret: readString(env, "WEBHOOK_SECRET", ""),
     apiToken: readString(env, "API_TOKEN", ""),
     enableAlert: readBool(env, "ENABLE_ALERT", false),
+    alertConfigPath: readString(env, "ALERT_CONFIG_PATH", "modules/alert/config/alert.config.json"),
+    alertDebug: readBool(env, "ALERT_DEBUG", false),
     ambiguousAs: readAmbiguousAs(env),
   };
 }

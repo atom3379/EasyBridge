@@ -1,0 +1,19 @@
+{
+  "enabled": true,
+  "debug": false,
+  "displayDurationMs": 6000,
+  "animation": "slide",
+  "template": "classic",
+  "position": "bottom-center",
+  "accent": "#4cc38a",
+  "title": "New support",
+  "showAmount": true,
+  "showChannel": false,
+  "showMessage": true,
+  "currencySymbol": "\u0E3F",
+  "sound": {
+    "enabled": false,
+    "file": "",
+    "volume": 0.8
+  }
+}

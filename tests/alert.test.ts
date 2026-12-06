@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { FastifyInstance } from "fastify";
+import type { AlertDonation, AlertModule } from "../src/alerts/sink.ts";
+import { buildApp } from "../src/api/app.ts";
+import { loadConfig } from "../src/config/index.ts";
+import { openDatabase } from "../src/database/db.ts";
+import { createLogger } from "../src/logging/logger.ts";
+import { createOrderRepository } from "../src/orders/repository.ts";
+import { createTransactionRepository } from "../src/transactions/repository.ts";
+import { createEventRepository } from "../src/webhook/repository.ts";
+import { createBroadcaster } from "../modules/alert/src/broadcaster.ts";
+import { DEFAULT_ALERT_CONFIG, loadAlertConfig } from "../modules/alert/src/config.ts";
+import { createAlertModule } from "../modules/alert/src/module.ts";
+
+const COMMITTED_CONFIG = "modules/alert/config/alert.config.json";
+const HASH = "b2ba3c74657140499eb5a130b42a1648a0069467"; // sha1(player123)
+const NOW = (): Date => new Date("2026-12-07T00:00:00.000Z");
+
+const SUPPORT_PAYLOAD = {
+  referenceNo: "EZDN-ABC123456",
+  channelName: "TRUEWALLET_ANGPAO",
+  donatorName: "\u0E04\u0E38\u0E13\u0E1C\u0E39\u0E49\u0E21\u0E35\u0E43\u0E08\u0E43\u0E2A",
+  donateMessage:
+    "\u0E02\u0E2D\u0E43\u0E2B\u0E49\u0E2A\u0E15\u0E23\u0E35\u0E21\u0E40\u0E21\u0E2D\u0E23\u0E4C\u0E2A\u0E38\u0E02\u0E20\u0E32\u0E1E\u0E41\u0E02\u0E47\u0E07\u0E41\u0E23\u0E07\u0E01\u0E25\u0E32\u0E22",
+  amount: 1000,
+  time: "2024-01-15T10:30:00.000Z",
+};
+
+function createDeps(): {
+  app: FastifyInstance;
+  repository: ReturnType<typeof createEventRepository>;
+} {
+  const config = loadConfig({});
+  const db = openDatabase(":memory:");
+  const repository = createEventRepository(db);
+  const orders = createOrderRepository(db);
+  const transactions = createTransactionRepository(db);
+  const logger = createLogger({ level: "error" });
+  const app = buildApp({ config, repository, logger, db, orders, transactions, now: NOW });
+  return { app, repository };
+}
+
+function createRecordingAlert(): { alert: AlertModule; calls: AlertDonation[] } {
+  const calls: AlertDonation[] = [];
+  return {
+    calls,
+    alert: {
+      notify: (donation) => {
+        calls.push(donation);
+      },
+      register: () => {},
+      close: () => {},
+    },
+  };
+}
+
+test("alert config falls back to defaults for a missing file", () => {
+  const result = loadAlertConfig("does/not/exist.json");
+  assert.equal(result.loaded, false);
+  assert.ok(result.error !== null);
+  assert.deepEqual(result.config, DEFAULT_ALERT_CONFIG);
+});
+
+test("alert config applies overrides and clamps invalid values", () => {
+  const dir = mkdtempSync(join(tmpdir(), "easybridge-alert-"));
+  const path = join(dir, "alert.config.json");
+  writeFileSync(
+    path,
+    JSON.stringify({
+      displayDurationMs: 5,
+      animation: "wobble",
+      position: "middle",
+      accent: "not-a-color",
+      template: "banner",
+      showChannel: true,
+      sound: { enabled: true, file: "ping.mp3", volume: 9 },
+    }),
+  );
+  const result = loadAlertConfig(path);
+  assert.equal(result.loaded, true);
+  assert.equal(result.config.displayDurationMs, 1000); // clamped to minimum
+  assert.equal(result.config.animation, "slide"); // invalid enum -> default
+  assert.equal(result.config.position, "bottom-center"); // invalid enum -> default
+  assert.equal(result.config.accent, DEFAULT_ALERT_CONFIG.accent); // invalid hex -> default
+  assert.equal(result.config.template, "banner"); // free-form string kept
+  assert.equal(result.config.showChannel, true);
+  assert.equal(result.config.sound.enabled, true);
+  assert.equal(result.config.sound.file, "ping.mp3");
+  assert.equal(result.config.sound.volume, 1); // clamped to maximum
+});
+
+test("alert config debug flag forces debug on", () => {
+  const result = loadAlertConfig(COMMITTED_CONFIG, { debug: true });
+  assert.equal(result.config.debug, true);
+});
+
+test("broadcaster fans out events and caps history", () => {
+  const broadcaster = createBroadcaster({ historyLimit: 2 });
+  const received: string[] = [];
+  const unsubscribe = broadcaster.subscribe((event) => received.push(event.id));
+
+  broadcaster.publish(makeEvent("a"));
+  broadcaster.publish(makeEvent("b"));
+  broadcaster.publish(makeEvent("c"));
+
+  assert.deepEqual(received, ["a", "b", "c"]);
+  assert.equal(broadcaster.history().length, 2);
+  assert.deepEqual(
+    broadcaster.history().map((event) => event.id),
+    ["b", "c"],
+  );
+
+  unsubscribe();
+  broadcaster.publish(makeEvent("d"));
+  assert.deepEqual(received, ["a", "b", "c"]);
+});
+
+test("broadcaster isolates a throwing subscriber", () => {
+  const broadcaster = createBroadcaster();
+  const received: string[] = [];
+  broadcaster.subscribe(() => {
+    throw new Error("boom");
+  });
+  broadcaster.subscribe((event) => received.push(event.id));
+  broadcaster.publish(makeEvent("x"));
+  assert.deepEqual(received, ["x"]);
+});
+
+test("SUPPORT donation notifies the alert module", async () => {
+  const { alert, calls } = createRecordingAlert();
+  const config = loadConfig({});
+  const db = openDatabase(":memory:");
+  const repository = createEventRepository(db);
+  const logger = createLogger({ level: "error" });
+  const app = buildApp({ config, repository, logger, alert, now: NOW });
+
+  const response = await app.inject({
+    method: "POST",
+    url: "/webhook/easydonate",
+    payload: SUPPORT_PAYLOAD,
+  });
+  assert.equal(response.statusCode, 202);
+  assert.equal(response.json().classification, "SUPPORT");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].donatorName, SUPPORT_PAYLOAD.donatorName);
+  assert.equal(calls[0].amountMinor, 100000);
+  assert.equal(calls[0].currency, "THB");
+  assert.equal(calls[0].sourceEventId, "EZDN-ABC123456");
+  await app.close();
+});
+
+test("TOPUP_CANDIDATE does not notify the alert module", async () => {
+  const { alert, calls } = createRecordingAlert();
+  const config = loadConfig({});
+  const db = openDatabase(":memory:");
+  const repository = createEventRepository(db);
+  const logger = createLogger({ level: "error" });
+  const app = buildApp({ config, repository, logger, alert, now: NOW });
+
+  const response = await app.inject({
+    method: "POST",
+    url: "/webhook/easydonate",
+    payload: {
+      referenceNo: "EZDN-TOPUP-1",
+      channelName: "TRUEWALLET_ANGPAO",
+      donatorName: HASH,
+      donateMessage: "123456789012345",
+      amount: 50,
+      time: "2024-01-15T10:30:00.000Z",
+    },
+  });
+  assert.equal(response.json().classification, "TOPUP_CANDIDATE");
+  assert.equal(calls.length, 0);
+  await app.close();
+});
+
+test("SUPPORT donation is recorded when no alert module is wired", async () => {
+  const { app } = createDeps();
+  const response = await app.inject({
+    method: "POST",
+    url: "/webhook/easydonate",
+    payload: SUPPORT_PAYLOAD,
+  });
+  assert.equal(response.statusCode, 202);
+  assert.equal(response.json().classification, "SUPPORT");
+  await app.close();
+});
+
+test("alert module serves the overlay, config, test and sound routes", async () => {
+  const config = loadConfig({});
+  const db = openDatabase(":memory:");
+  const repository = createEventRepository(db);
+  const logger = createLogger({ level: "error" });
+  const alert = createAlertModule({
+    logger,
+    configPath: COMMITTED_CONFIG,
+    now: NOW,
+  });
+  const app = buildApp({ config, repository, logger, alert, now: NOW });
+  alert.register(app);
+
+  const page = await app.inject({ method: "GET", url: "/alert/" });
+  assert.equal(page.statusCode, 200);
+  assert.match(page.headers["content-type"] as string, /text\/html/);
+  assert.match(page.body, /EasyBridge Alert/);
+
+  const effective = await app.inject({ method: "GET", url: "/alert/config" });
+  assert.equal(effective.statusCode, 200);
+  assert.equal(effective.json().loaded, true);
+  assert.equal(effective.json().config.title, "New support");
+  assert.equal(effective.json().config.currencySymbol, "\u0E3F");
+
+  const injected = await app.inject({
+    method: "POST",
+    url: "/alert/test",
+    payload: { donatorName: "Smoke", amount: 25, currency: "THB" },
+  });
+  assert.equal(injected.statusCode, 202);
+  const event = injected.json().event;
+  assert.equal(event.type, "test");
+  assert.equal(event.donatorName, "Smoke");
+  assert.equal(event.amountText, "\u0E3F25.00");
+
+  const history = await app.inject({ method: "GET", url: "/alert/history" });
+  assert.equal(history.json().events.length, 1);
+  assert.equal(history.json().events[0].id, event.id);
+
+  const missing = await app.inject({ method: "GET", url: "/alert/sounds/nope.mp3" });
+  assert.equal(missing.statusCode, 404);
+
+  const traversal = await app.inject({ method: "GET", url: "/alert/sounds/..%2F..%2Fpackage.json" });
+  assert.equal(traversal.statusCode, 404);
+
+  alert.close();
+  await app.close();
+});
+
+function makeEvent(id: string) {
+  return {
+    id,
+    type: "donation" as const,
+    title: "New support",
+    donatorName: "Someone",
+    message: null,
+    amountText: "\u0E3F10.00",
+    amountMinor: 1000,
+    currency: "THB",
+    channel: "TRUEWALLET_ANGPAO",
+    occurredAt: "2026-12-07T00:00:00.000Z",
+    receivedAt: "2026-12-07T00:00:00.000Z",
+  };
+}

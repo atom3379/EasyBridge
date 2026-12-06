@@ -1,0 +1,19 @@
+{
+  "enabled": true,
+  "debug": false,
+  "displayDurationMs": 8000,
+  "animation": "pop",
+  "template": "banner",
+  "position": "top-center",
+  "accent": "#f0a020",
+  "title": "Thanks for the support",
+  "showAmount": true,
+  "showChannel": true,
+  "showMessage": true,
+  "currencySymbol": "\u0E3F",
+  "sound": {
+    "enabled": true,
+    "file": "notify.mp3",
+    "volume": 0.6
+  }
+}

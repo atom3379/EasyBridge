@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { AlertModule } from "../alerts/sink.ts";
 import type { Config } from "../config/index.ts";
 import type { Logger } from "../logging/logger.ts";
 import type { SettlementService } from "../payments/settlement.ts";
@@ -26,6 +27,7 @@ export type IngestorDeps = {
   repository: EventRepository;
   logger: Logger;
   settlement?: SettlementService;
+  alert?: AlertModule;
   now?: () => Date;
 };
 
@@ -152,6 +154,29 @@ export function createWebhookIngestor(deps: IngestorDeps): WebhookIngestor {
         sourceEventId,
         receivedAt: donation.receivedAt,
       });
+    }
+
+    // Support donations that match no order are routed to the optional Alert
+    // module. Alert failures never affect the recorded event.
+    if (classified.classification === "SUPPORT" && deps.alert !== undefined) {
+      try {
+        deps.alert.notify({
+          eventId: event.eventId,
+          sourceEventId,
+          donatorName: donation.donatorName,
+          message: donation.message,
+          amountMinor: donation.amountMinor,
+          currency: donation.currency,
+          channel: donation.channel,
+          occurredAt: donation.occurredAt,
+          receivedAt: donation.receivedAt,
+        });
+      } catch (error) {
+        logger.error("alert notify failed", {
+          eventId: event.eventId,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
 
     return {

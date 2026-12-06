@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import type { FastifyError, FastifyInstance } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
+import type { AlertModule } from "../alerts/sink.ts";
 import type { Config } from "../config/index.ts";
 import type { Logger } from "../logging/logger.ts";
 import { fromMinor } from "../money.ts";
@@ -30,6 +31,7 @@ export type AppDeps = {
   db?: DatabaseSync;
   orders?: OrderRepository;
   transactions?: TransactionRepository;
+  alert?: AlertModule;
   now?: () => Date;
   version?: string;
 };
@@ -82,7 +84,14 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       });
     }
   }
-  const ingest = createWebhookIngestor({ config, repository, logger, settlement, now: deps.now });
+  const ingest = createWebhookIngestor({
+    config,
+    repository,
+    logger,
+    settlement,
+    alert: deps.alert,
+    now: deps.now,
+  });
   const version = deps.version ?? "0.1.0";
   const startedAt = Date.now();
 

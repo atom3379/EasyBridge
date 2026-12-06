@@ -8,3 +8,7 @@ coverage/
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm
+
+# User-supplied alert audio (keep the folder and its readme)
+modules/alert/sounds/*
+!modules/alert/sounds/readme.md

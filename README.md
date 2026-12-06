@@ -7,7 +7,7 @@ This project was created by a GitHub user named 'atom3379' (https://github.com/a
 
 ## Status
 
-Phases 1-5 are implemented: the server receives the EasyDonate webhook, normalizes the payload, classifies Support vs Top-up, deduplicates by reference, records every event, and manages orders, transactions and partial payments through the external API. The alert module (Phase 6), dashboard (Phase 7) and release packaging (Phase 8) are still to come (see SKILLS.md).
+Phases 1-6 are implemented: the server receives the EasyDonate webhook, normalizes the payload, classifies Support vs Top-up, deduplicates by reference, records every event, manages orders, transactions and partial payments through the external API, and can show Support donations on an optional OBS alert overlay. The dashboard (Phase 7) and release packaging (Phase 8) are still to come (see SKILLS.md).
 
 ## Requirements
 
@@ -100,9 +100,62 @@ All routes except the webhook and `/api/v1/health` require `API_TOKEN` via `Auth
 
 When the order or transaction module is not wired in, these routes answer `501` with `ORDERS_DISABLED` or `TRANSACTIONS_DISABLED`.
 
+## Alert module (optional)
+
+The Alert module shows Support donations that match no top-up as an OBS overlay. It is optional: Core runs exactly the same when the `modules/alert` folder is missing, and an Alert failure never affects the recorded event.
+
+Enable it in `.env`, then add an OBS Browser Source at `http://localhost:3000/alert/`:
+
+```
+ENABLE_ALERT=true
+ALERT_DEBUG=false
+```
+
+| Route | Purpose |
+| --- | --- |
+| `GET /alert/` | OBS browser source (transparent overlay) |
+| `GET /alert/config` | Effective, sanitized config |
+| `GET /alert/events` | SSE stream (`text/event-stream`) |
+| `GET /alert/history` | Recent events (in-memory ring buffer) |
+| `GET /alert/sounds/:file` | Serve a sound from `modules/alert/sounds/` |
+| `POST /alert/test` | Inject a synthetic alert for testing |
+
+### Customize
+
+Edit `modules/alert/config/alert.config.json` (copy `alert.config.example.json` for a ready-made alternative theme). Every value is optional and clamped; an invalid value falls back to its default instead of breaking the overlay.
+
+| Key | Meaning |
+| --- | --- |
+| `enabled` | Master switch; `false` records Support donations without showing them |
+| `debug` | Force the debug panel on |
+| `displayDurationMs` | How long a card stays (1000-60000) |
+| `animation` | `slide`, `fade` or `pop` |
+| `template` | `classic` or `banner` |
+| `position` | `bottom-center`, `bottom-left`, `bottom-right`, `top-center`, `top-left`, `top-right` |
+| `accent` | Hex color for the amount and accent rule |
+| `title` | Small label above the donator name |
+| `showAmount` / `showChannel` / `showMessage` | Toggle each row |
+| `currencySymbol` | Prefix for the amount, e.g. `฿` |
+| `sound.enabled` / `sound.file` / `sound.volume` | Play a file from `modules/alert/sounds/` |
+
+### Debug mode
+
+Set `ALERT_DEBUG=true` in `.env`, or open the overlay with `?debug=1` (`http://localhost:3000/alert/?debug=1`). The panel shows the connection state, a live event log and a **Send test alert** button that calls `POST /alert/test`; the button also exercises the overlay without EasyDonate.
+
+### Install and remove
+
+```
+scripts/install-alert.sh  [--dry-run]   # enable ENABLE_ALERT
+scripts/remove-alert.sh   [--dry-run]   # disable and delete only module files
+scripts/install-alert.bat [--dry-run]
+scripts/remove-alert.bat  [--dry-run]
+```
+
+`remove-alert` stops a running server, disables the module and deletes only Alert-owned files. It keeps Core (`src/`, `tests/`), `.env` and the order/transaction history in `data/`.
+
 ## Configuration
 
-See `.env.example`. Key options: `HASH_ALGORITHM` (`sha1` default), `IDENTITY_NORMALIZATION`, `ORDER_ID_PATTERN`, `ORDER_TTL_MINUTES` (`0` = no expiry), `DEFAULT_CURRENCY`, `WEBHOOK_SECRET`, `API_TOKEN`.
+See `.env.example`. Key options: `HASH_ALGORITHM` (`sha1` default), `IDENTITY_NORMALIZATION`, `ORDER_ID_PATTERN`, `ORDER_TTL_MINUTES` (`0` = no expiry), `DEFAULT_CURRENCY`, `WEBHOOK_SECRET`, `API_TOKEN`, `ENABLE_ALERT`, `ALERT_CONFIG_PATH`, `ALERT_DEBUG`.
 
 ## Security notes
 
