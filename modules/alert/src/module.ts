@@ -10,7 +10,7 @@ import { fromMinor, minorUnitsFor, toMinor } from "../../../src/money.ts";
 import type { AlertEvent } from "./broadcaster.ts";
 import { createBroadcaster } from "./broadcaster.ts";
 import type { AlertConfig } from "./config.ts";
-import { loadAlertConfig } from "./config.ts";
+import { loadAlertConfig, mergeAlertConfig, writeAlertConfig } from "./config.ts";
 import type { TtsEngine } from "./tts.ts";
 import { createTtsEngine } from "./tts.ts";
 
@@ -97,22 +97,30 @@ export function createAlertModule(options: AlertModuleOptions): AlertModule {
   const { logger } = options;
   const now = options.now ?? (() => new Date());
   const loaded = loadAlertConfig(options.configPath, { debug: options.debug });
-  const config = loaded.config;
+  let config = loaded.config;
+  // The environment can force the debug flag on. That override is in-memory
+  // only, so keep the value that actually lives on disk separate: a settings
+  // save must never write the override back to the file.
+  let persistedConfig =
+    options.debug === true ? loadAlertConfig(options.configPath).config : config;
   const broadcaster = createBroadcaster();
 
-  let tts: TtsEngine | null;
-  if (options.tts !== undefined) {
-    tts = options.tts;
-  } else if (config.tts.enabled) {
-    tts = createTtsEngine({
+  // Builds the TTS engine from the current effective config. Tests can inject
+  // their own engine through options.tts; null forces TTS off regardless of the
+  // config so the no-TTS path can be exercised deterministically.
+  function buildTts(): TtsEngine | null {
+    if (options.tts !== undefined) return options.tts;
+    if (!config.tts.enabled) return null;
+    return createTtsEngine({
       logger,
       cacheDir: TTS_DIR,
       lang: config.tts.lang,
       slow: config.tts.slow,
+      engine: config.tts.engine,
     });
-  } else {
-    tts = null;
   }
+
+  let tts: TtsEngine | null = buildTts();
 
   type Client = { res: ServerResponse; ping: NodeJS.Timeout };
   const clients = new Set<Client>();
@@ -130,6 +138,22 @@ export function createAlertModule(options: AlertModuleOptions): AlertModule {
         `<body style="font-family:system-ui;background:#141415;color:#ededed">` +
         `<p>The ${label} file is missing. Reinstall the alert module.</p>`
       );
+    }
+  }
+
+  // Pushes the effective config to every connected browser source so widgets and
+  // the control panel update live. This writes straight to the sockets instead
+  // of going through the broadcaster, so config pushes never enter the alert
+  // history or the event log.
+  function broadcastConfig(): void {
+    const payload = `data: ${JSON.stringify({ type: "config", config })}\n\n`;
+    for (const client of clients) {
+      if (client.res.writableEnded) continue;
+      try {
+        client.res.write(payload);
+      } catch {
+        // Socket is going away; its close handler performs the cleanup.
+      }
     }
   }
 
@@ -231,6 +255,50 @@ export function createAlertModule(options: AlertModuleOptions): AlertModule {
         configPath: loaded.path,
         error: loaded.error,
         subscribers: clients.size,
+        ttsAvailable: tts !== null && tts.available,
+        ttsReason: tts === null ? null : tts.reason,
+      });
+    });
+
+    // Persists a settings change from the control panel. Values are validated
+    // and clamped exactly like a config file load, so the panel can never write
+    // a broken config; the change is applied live and pushed to every client.
+    app.post("/alert/config", (request, reply) => {
+      const body =
+        typeof request.body === "object" && request.body !== null && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {};
+      const raw = typeof body.config === "object" && body.config !== null ? body.config : body;
+      // Merge onto the on-disk config so an env-forced debug value never leaks
+      // into the file, then apply the override to the live config only.
+      const toPersist = mergeAlertConfig(persistedConfig, raw);
+      const next = options.debug === true ? { ...toPersist, debug: true } : toPersist;
+      const ttsChanged =
+        next.tts.enabled !== config.tts.enabled ||
+        next.tts.engine !== config.tts.engine ||
+        next.tts.lang !== config.tts.lang ||
+        next.tts.slow !== config.tts.slow;
+      try {
+        writeAlertConfig(loaded.path, toPersist);
+      } catch (error) {
+        return reply.status(500).send({
+          ok: false,
+          error: "CONFIG_WRITE_FAILED",
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+      config = next;
+      persistedConfig = toPersist;
+      if (ttsChanged) tts = buildTts();
+      broadcastConfig();
+      logger.info("alert config updated", {
+        ttsEnabled: config.tts.enabled,
+        ttsEngine: config.tts.engine,
+        tts: tts === null ? "off" : tts.available ? "ready" : "unavailable",
+      });
+      return reply.send({
+        ok: true,
+        config,
         ttsAvailable: tts !== null && tts.available,
         ttsReason: tts === null ? null : tts.reason,
       });

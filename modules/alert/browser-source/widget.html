@@ -270,9 +270,10 @@
 
           wrap.appendChild(card);
           stage.replaceChildren(wrap);
-          requestAnimationFrame(function () {
-            card.classList.add("is-in");
-          });
+          // Force a style flush so the entry transition always runs; a class
+          // added in the same frame as insertion can otherwise be coalesced.
+          void card.offsetWidth;
+          card.classList.add("is-in");
           playEventAudio(event);
 
           var timer = setTimeout(dismiss, config.displayDurationMs);
@@ -311,6 +312,11 @@
             } catch (error) {
               return;
             }
+            if (event && event.type === "config") {
+              config = event.config || config;
+              if (config) applyConfig();
+              return;
+            }
             if (event && event.type) onAlert(event);
           };
         }
@@ -328,7 +334,7 @@
             showChannel: false,
             showMessage: true,
             sound: { enabled: false, file: "", volume: 0.8 },
-            tts: { enabled: false, volume: 1 }
+            tts: { enabled: true, engine: "auto", volume: 1 }
           };
         }
 

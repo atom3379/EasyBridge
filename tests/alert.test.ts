@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -15,6 +15,7 @@ import { createEventRepository } from "../src/webhook/repository.ts";
 import { createBroadcaster } from "../modules/alert/src/broadcaster.ts";
 import { DEFAULT_ALERT_CONFIG, loadAlertConfig } from "../modules/alert/src/config.ts";
 import { createAlertModule } from "../modules/alert/src/module.ts";
+import { createTtsEngine } from "../modules/alert/src/tts.ts";
 
 const COMMITTED_CONFIG = "modules/alert/config/alert.config.json";
 const HASH = "b2ba3c74657140499eb5a130b42a1648a0069467"; // sha1(player123)
@@ -338,6 +339,109 @@ test("alert module disables TTS when the engine is unavailable", async () => {
 
   const tts = await app.inject({ method: "GET", url: "/alert/tts/" + event.id });
   assert.equal(tts.statusCode, 503);
+
+  alert.close();
+  await app.close();
+});
+
+test("committed alert config ships with TTS enabled on the auto engine", () => {
+  const result = loadAlertConfig(COMMITTED_CONFIG);
+  assert.equal(result.loaded, true);
+  assert.equal(result.config.tts.enabled, true);
+  assert.equal(result.config.tts.engine, "auto");
+});
+
+test("pure-Node Google TTS backend writes an MP3 without Python", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "easybridge-gtts-"));
+  const logger = createLogger({ level: "error" });
+  const requested: string[] = [];
+  const fetchImpl = (async (url: string) => {
+    requested.push(String(url));
+    return {
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => new Uint8Array([0xff, 0xfb, 0x90, 0x00]).buffer,
+    } as unknown as Response;
+  }) as unknown as typeof fetch;
+
+  const engine = createTtsEngine({
+    logger,
+    cacheDir: dir,
+    lang: "th",
+    slow: false,
+    engine: "google",
+    fetchImpl,
+  });
+  assert.equal(engine.available, true);
+  const file = await engine.synthesize("\u0E2A\u0E27\u0E31\u0E2A\u0E14\u0E35");
+  assert.ok(existsSync(file));
+  assert.ok(statSync(file).size > 0);
+  assert.equal(requested.length, 1);
+  assert.match(requested[0], /translate_tts/);
+  assert.match(requested[0], /tl=th/);
+});
+
+test("alert config route persists and clamps a settings change", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "easybridge-cfg-"));
+  const path = join(dir, "alert.config.json");
+  writeFileSync(path, readFileSync(COMMITTED_CONFIG, "utf8"));
+
+  const config = loadConfig({});
+  const db = openDatabase(":memory:");
+  const repository = createEventRepository(db);
+  const logger = createLogger({ level: "error" });
+  const alert = createAlertModule({ logger, configPath: path, now: NOW });
+  const app = buildApp({ config, repository, logger, alert, now: NOW });
+  alert.register(app);
+
+  const updated = await app.inject({
+    method: "POST",
+    url: "/alert/config",
+    payload: { config: { scale: 2, tts: { enabled: false } } },
+  });
+  assert.equal(updated.statusCode, 200);
+  assert.equal(updated.json().config.scale, 2);
+  assert.equal(updated.json().config.tts.enabled, false);
+
+  const reread = await app.inject({ method: "GET", url: "/alert/config" });
+  assert.equal(reread.json().config.scale, 2);
+  assert.equal(reread.json().config.tts.enabled, false);
+  assert.equal(loadAlertConfig(path).config.scale, 2); // written to disk
+
+  const clamped = await app.inject({
+    method: "POST",
+    url: "/alert/config",
+    payload: { config: { scale: 99 } },
+  });
+  assert.equal(clamped.statusCode, 200);
+  assert.equal(clamped.json().config.scale, 3);
+
+  alert.close();
+  await app.close();
+});
+
+test("alert config route never persists an env-forced debug flag", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "easybridge-cfg-debug-"));
+  const path = join(dir, "alert.config.json");
+  writeFileSync(path, readFileSync(COMMITTED_CONFIG, "utf8"));
+
+  const config = loadConfig({});
+  const db = openDatabase(":memory:");
+  const repository = createEventRepository(db);
+  const logger = createLogger({ level: "error" });
+  const alert = createAlertModule({ logger, configPath: path, now: NOW, debug: true });
+  const app = buildApp({ config, repository, logger, alert, now: NOW });
+  alert.register(app);
+
+  const updated = await app.inject({
+    method: "POST",
+    url: "/alert/config",
+    payload: { config: { scale: 2 } },
+  });
+  assert.equal(updated.statusCode, 200);
+  assert.equal(updated.json().config.debug, true); // effective config keeps the override
+  assert.equal(loadAlertConfig(path).config.debug, false); // the file keeps its own value
+  assert.equal(loadAlertConfig(path).config.scale, 2);
 
   alert.close();
   await app.close();

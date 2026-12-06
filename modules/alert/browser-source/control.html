@@ -187,7 +187,7 @@
         padding: 16px;
       }
 
-      .panel > h2 {
+      .panel h2 {
         margin: 0 0 12px;
         font-size: 13px;
         font-weight: 600;
@@ -260,6 +260,43 @@
       textarea {
         resize: vertical;
         min-height: 60px;
+      }
+
+      select {
+        width: 100%;
+        padding: 9px 11px;
+        background: var(--row);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-row);
+        color: var(--text);
+        font: inherit;
+        transition: border-color 200ms var(--ease);
+      }
+
+      select:focus {
+        outline: none;
+        border-color: var(--accent);
+      }
+
+      .checks {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+      }
+
+      .check,
+      .checks label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .checks input,
+      .check input {
+        width: auto;
+        padding: 0;
       }
 
       .actions {
@@ -444,12 +481,121 @@
           <h2>TTS preview</h2>
           <form id="ttsForm">
             <div class="field">
-              <label for="ttsText">Text spoken by gTTS</label>
+              <label for="ttsText">Text spoken by TTS</label>
               <textarea id="ttsText" lang="th">ขอขอบคุณคุณผู้มีใจใสที่สนับสนุน 100 บาท</textarea>
             </div>
             <div class="actions">
               <button class="btn" type="submit" id="ttsBtn">Synthesize &amp; play</button>
               <span class="hint" id="ttsResult"></span>
+            </div>
+          </form>
+        </div>
+
+        <div class="panel">
+          <h2>Settings</h2>
+          <form id="settingsForm">
+            <div class="row-2">
+              <div class="field">
+                <label for="sEnabled">Alerts</label>
+                <select id="sEnabled">
+                  <option value="true">enabled</option>
+                  <option value="false">disabled</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="sPosition">Position</label>
+                <select id="sPosition"></select>
+              </div>
+            </div>
+            <div class="row-2">
+              <div class="field">
+                <label for="sAnimation">Animation</label>
+                <select id="sAnimation">
+                  <option value="slide">slide</option>
+                  <option value="fade">fade</option>
+                  <option value="pop">pop</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="sTemplate">Template</label>
+                <select id="sTemplate">
+                  <option value="classic">classic</option>
+                  <option value="banner">banner</option>
+                </select>
+              </div>
+            </div>
+            <div class="row-2">
+              <div class="field">
+                <label for="sScale">Scale</label>
+                <input id="sScale" type="number" min="0.5" max="3" step="0.1" />
+              </div>
+              <div class="field">
+                <label for="sDuration">Duration (ms)</label>
+                <input id="sDuration" type="number" min="1000" max="60000" step="500" />
+              </div>
+            </div>
+            <div class="row-2">
+              <div class="field">
+                <label for="sTitle">Title</label>
+                <input id="sTitle" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="sCurrency">Currency symbol</label>
+                <input id="sCurrency" autocomplete="off" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="sAccent">Accent color</label>
+              <input id="sAccent" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label>Show</label>
+              <div class="checks">
+                <label><input id="sShowAmount" type="checkbox" /> amount</label>
+                <label><input id="sShowChannel" type="checkbox" /> channel</label>
+                <label><input id="sShowMessage" type="checkbox" /> message</label>
+              </div>
+            </div>
+
+            <h2>Text-to-speech</h2>
+            <div class="row-2">
+              <div class="field">
+                <label for="sTtsEnabled">TTS</label>
+                <select id="sTtsEnabled">
+                  <option value="true">on</option>
+                  <option value="false">off</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="sTtsEngine">Engine</label>
+                <select id="sTtsEngine">
+                  <option value="auto">auto</option>
+                  <option value="google">google</option>
+                  <option value="gtts">gtts</option>
+                </select>
+              </div>
+            </div>
+            <div class="row-2">
+              <div class="field">
+                <label for="sTtsLang">Language</label>
+                <input id="sTtsLang" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="sTtsVolume">Volume</label>
+                <input id="sTtsVolume" type="number" min="0" max="1" step="0.05" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="sTtsTemplate">Spoken template</label>
+              <input id="sTtsTemplate" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label class="check"><input id="sTtsSlow" type="checkbox" /> slow speech</label>
+            </div>
+
+            <div class="actions">
+              <button class="btn primary" type="submit">Save settings</button>
+              <span class="hint" id="settingsResult"></span>
             </div>
           </form>
         </div>
@@ -599,7 +745,7 @@
             $("cfgTts").setAttribute("data-tone", config.tts.enabled ? "bad" : "warn");
             $("ttsBtn").disabled = true;
             $("ttsResult").textContent = config.tts.enabled
-              ? "enable gTTS: pip install gTTS"
+              ? "no TTS backend available - check the network or engine"
               : "set tts.enabled = true in the config";
           }
           $("cfgPosition").textContent = config.position;
@@ -607,6 +753,7 @@
           $("cfgTemplate").textContent = config.template;
           $("subs").textContent = (payload.subscribers || 0) + " listeners";
           $("dbgConfig").textContent = JSON.stringify(config, null, 2);
+          fillSettings(config);
 
           if (config.debug || forcedDebug) setDebug(true);
         }
@@ -682,7 +829,104 @@
             });
         });
 
+        var POSITIONS = [
+          "center",
+          "bottom-center",
+          "bottom-left",
+          "bottom-right",
+          "top-center",
+          "top-left",
+          "top-right",
+        ];
+
+        function fillPositionOptions() {
+          var select = $("sPosition");
+          POSITIONS.forEach(function (value) {
+            var option = document.createElement("option");
+            option.value = value;
+            option.textContent = value;
+            select.appendChild(option);
+          });
+        }
+
+        function fillSettings(config) {
+          var tts = config.tts || {};
+          $("sEnabled").value = config.enabled ? "true" : "false";
+          $("sPosition").value = config.position;
+          $("sAnimation").value = config.animation;
+          $("sTemplate").value = config.template;
+          $("sScale").value = String(config.scale);
+          $("sDuration").value = String(config.displayDurationMs);
+          $("sTitle").value = config.title;
+          $("sCurrency").value = config.currencySymbol;
+          $("sAccent").value = config.accent;
+          $("sShowAmount").checked = !!config.showAmount;
+          $("sShowChannel").checked = !!config.showChannel;
+          $("sShowMessage").checked = !!config.showMessage;
+          $("sTtsEnabled").value = tts.enabled ? "true" : "false";
+          $("sTtsEngine").value = tts.engine;
+          $("sTtsLang").value = tts.lang;
+          $("sTtsVolume").value = String(tts.volume);
+          $("sTtsTemplate").value = tts.template;
+          $("sTtsSlow").checked = !!tts.slow;
+        }
+
+        function collectSettings() {
+          return {
+            enabled: $("sEnabled").value === "true",
+            position: $("sPosition").value,
+            animation: $("sAnimation").value,
+            template: $("sTemplate").value,
+            scale: parseFloat($("sScale").value),
+            displayDurationMs: parseInt($("sDuration").value, 10),
+            title: $("sTitle").value.trim(),
+            currencySymbol: $("sCurrency").value.trim(),
+            accent: $("sAccent").value.trim(),
+            showAmount: $("sShowAmount").checked,
+            showChannel: $("sShowChannel").checked,
+            showMessage: $("sShowMessage").checked,
+            tts: {
+              enabled: $("sTtsEnabled").value === "true",
+              engine: $("sTtsEngine").value,
+              lang: $("sTtsLang").value.trim(),
+              volume: parseFloat($("sTtsVolume").value),
+              template: $("sTtsTemplate").value.trim(),
+              slow: $("sTtsSlow").checked,
+            },
+          };
+        }
+
+        $("settingsForm").addEventListener("submit", function (e) {
+          e.preventDefault();
+          $("settingsResult").textContent = "saving…";
+          fetch("/alert/config", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ config: collectSettings() }),
+          })
+            .then(function (res) {
+              return res.json().then(function (json) {
+                return { ok: res.ok, json: json };
+              });
+            })
+            .then(function (r) {
+              if (!r.ok) throw new Error(r.json.error || "save failed");
+              renderConfig(
+                Object.assign({}, lastPayload || {}, {
+                  config: r.json.config,
+                  ttsAvailable: r.json.ttsAvailable,
+                  ttsReason: r.json.ttsReason,
+                }),
+              );
+              $("settingsResult").textContent = "saved";
+            })
+            .catch(function (error) {
+              $("settingsResult").textContent = "error: " + error.message;
+            });
+        });
+
         function boot() {
+          fillPositionOptions();
           fetch("/alert/config", { cache: "no-store" })
             .then(function (res) {
               return res.json();
@@ -711,6 +955,10 @@
             try {
               event = JSON.parse(message.data);
             } catch (error) {
+              return;
+            }
+            if (event && event.type === "config") {
+              renderConfig(Object.assign({}, lastPayload || {}, { config: event.config }));
               return;
             }
             if (event && event.type) {

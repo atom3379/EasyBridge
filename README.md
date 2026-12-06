@@ -106,7 +106,7 @@ The Alert module shows Support donations that match no top-up as an OBS overlay.
 
 Enable it in `.env`. The module serves two pages:
 
-- `http://localhost:3000/alert/` - the control panel for a human: config status, live event log, a test-alert button and a TTS preview.
+- `http://localhost:3000/alert/` - the control panel for a human: config status, an editable Settings panel, live event log, a test-alert button and a TTS preview.
 - `http://localhost:3000/alert/widget` - the OBS Browser Source: a transparent, centered overlay.
 
 ```
@@ -119,6 +119,7 @@ ALERT_DEBUG=false
 | `GET /alert/` (also `/alert/control`) | Control panel (human) |
 | `GET /alert/widget` | OBS browser source (transparent overlay) |
 | `GET /alert/config` | Effective, sanitized config |
+| `POST /alert/config` | Persist settings `{ "config": { ... } }` and push them to every open widget |
 | `GET /alert/events` | SSE stream (`text/event-stream`) |
 | `GET /alert/history` | Recent events (in-memory ring buffer) |
 | `GET /alert/sounds/:file` | Serve a sound from `modules/alert/sounds/` |
@@ -128,7 +129,7 @@ ALERT_DEBUG=false
 
 ### Customize
 
-Edit `modules/alert/config/alert.config.json` (copy `alert.config.example.json` for a ready-made alternative theme). Every value is optional and clamped; an invalid value falls back to its default instead of breaking the overlay.
+Edit `modules/alert/config/alert.config.json` (copy `alert.config.example.json` for a ready-made alternative theme), or use the **Settings** panel on the control panel. `POST /alert/config` persists that form back to the same file and pushes the new config to every open widget over SSE. Every value is optional and clamped; an invalid value falls back to its default instead of breaking the overlay.
 
 | Key | Meaning |
 | --- | --- |
@@ -144,20 +145,21 @@ Edit `modules/alert/config/alert.config.json` (copy `alert.config.example.json` 
 | `showAmount` / `showChannel` / `showMessage` | Toggle each row |
 | `currencySymbol` | Prefix for the amount, e.g. `฿` |
 | `sound.enabled` / `sound.file` / `sound.volume` | Play a file from `modules/alert/sounds/` |
-| `tts.enabled` | Speak each donation with gTTS (off by default; needs Python + gTTS) |
-| `tts.lang` / `tts.slow` | gTTS language code (default `th`) and slow speech |
+| `tts.enabled` | Speak each donation (on by default; no Python required) |
+| `tts.engine` | `auto` (default; Google first, gTTS fallback), `google` (pure-Node Google Translate) or `gtts` (Python) |
+| `tts.lang` / `tts.slow` | Language code (default `th`) and slow speech |
 | `tts.template` | Spoken text; tokens `{donatorName}`, `{amount}`, `{amountText}`, `{message}`, `{channel}` |
 | `tts.volume` | Spoken audio volume, 0-1 |
 
-### Text-to-speech (gTTS)
+### Text-to-speech
 
-Set `tts.enabled` to `true` to speak each Support donation. Audio is synthesized with [gTTS](https://pypi.org/project/gTTS/) through the local Python interpreter:
+TTS is on by default (`tts.enabled`). Audio is synthesized **without Python** by the pure-Node backend, which calls Google Translate's `translate_tts` endpoint; `tts.engine` selects the backend:
 
-```
-pip install gTTS
-```
+- `auto` (default) - try Google first, fall back to gTTS.
+- `google` - pure-Node Google Translate only.
+- `gtts` - [gTTS](https://pypi.org/project/gTTS/) through the local Python interpreter (`pip install gTTS`).
 
-If Python or gTTS is missing, the module keeps working and simply stays silent; the control panel shows the reason. Audio is cached under `modules/alert/sounds/tts/` (git-ignored) and served at `GET /alert/tts/:id`. gTTS needs internet access to reach Google's TTS endpoint.
+Text longer than Google's ~200-character limit is split and the MP3 chunks are concatenated. If no backend can run, the module keeps working and simply stays silent; the control panel shows the reason. Audio is cached under `modules/alert/sounds/tts/` (git-ignored) and served at `GET /alert/tts/:id`. The backend needs internet access to reach Google's TTS endpoint, and TTS can be toggled from the control panel's Settings panel.
 
 ### Debug mode
 

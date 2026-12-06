@@ -1,10 +1,12 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 // The Alert module's own configuration. It is deliberately independent from the
 // Core config so the whole module can be deleted without touching Core.
 
 export type AlertAnimation = "slide" | "fade" | "pop";
+
+export type AlertTtsEngine = "auto" | "google" | "gtts";
 
 export type AlertSoundConfig = {
   enabled: boolean;
@@ -14,6 +16,7 @@ export type AlertSoundConfig = {
 
 export type AlertTtsConfig = {
   enabled: boolean;
+  engine: AlertTtsEngine;
   lang: string;
   slow: boolean;
   template: string;
@@ -39,6 +42,8 @@ export type AlertConfig = {
 };
 
 export const ALERT_ANIMATIONS: readonly AlertAnimation[] = ["slide", "fade", "pop"];
+
+export const ALERT_TTS_ENGINES: readonly AlertTtsEngine[] = ["auto", "google", "gtts"];
 
 export const ALERT_POSITIONS: readonly string[] = [
   "center",
@@ -67,7 +72,7 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
   showMessage: true,
   currencySymbol: "\u0E3F",
   sound: { enabled: false, file: "", volume: 0.8 },
-  tts: { enabled: false, lang: "th", slow: false, template: DEFAULT_TTS_TEMPLATE, volume: 1 },
+  tts: { enabled: true, engine: "auto", lang: "th", slow: false, template: DEFAULT_TTS_TEMPLATE, volume: 1 },
 };
 
 export type AlertConfigLoadResult = {
@@ -131,11 +136,28 @@ function applyRaw(config: AlertConfig, raw: Record<string, unknown>): void {
   const tts = asRecord(raw.tts);
   if (tts !== null) {
     config.tts.enabled = pickBool(tts.enabled, config.tts.enabled);
+    config.tts.engine = pickEnum(tts.engine, ALERT_TTS_ENGINES, config.tts.engine);
     config.tts.lang = pickString(tts.lang, config.tts.lang);
     config.tts.slow = pickBool(tts.slow, config.tts.slow);
     config.tts.template = pickString(tts.template, config.tts.template);
     config.tts.volume = pickNumber(tts.volume, config.tts.volume, 0, 1);
   }
+}
+
+// Applies a patch (for example from the control panel) onto a copy of the
+// given config. Unknown keys are ignored and every value is validated and
+// clamped exactly like a config file load, so the control panel can never
+// write a broken config.
+export function mergeAlertConfig(base: AlertConfig, raw: unknown): AlertConfig {
+  const next = structuredClone(base);
+  const record = asRecord(raw);
+  if (record !== null) applyRaw(next, record);
+  return next;
+}
+
+// Persists the full effective config next to the one that was loaded.
+export function writeAlertConfig(path: string, config: AlertConfig): void {
+  writeFileSync(resolve(process.cwd(), path), `${JSON.stringify(config, null, 2)}\n`, "utf8");
 }
 
 // Loads the alert config, falling back to defaults for anything missing or
